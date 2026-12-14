@@ -35,7 +35,7 @@ Everything happens **on the PS5, inside your Ubuntu**, in a **Terminal** (find i
 **1. Download HyperVenom**
 
 ```sh
-git clone https://github.com/USER/PS5-HyperVenom.git
+git clone https://github.com/RickychHV/PS5-HyperVenom.git
 cd PS5-HyperVenom
 ```
 

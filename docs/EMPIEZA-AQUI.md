@@ -35,7 +35,7 @@ Todo se hace **en la PS5, dentro de tu Ubuntu**, abriendo una **Terminal** (bús
 **1. Descarga HyperVenom**
 
 ```sh
-git clone https://github.com/USUARIO/PS5-HyperVenom.git
+git clone https://github.com/RickychHV/PS5-HyperVenom.git
 cd PS5-HyperVenom
 ```
 
