@@ -70,6 +70,8 @@ A small menu that starts before your Linux and **lives in RAM**. Your systems be
 
 **It is not** a jailbreak, it does not touch the PS5 system software and it does not replace your Linux loader.
 
+<p align="center"><img src="assets/screenshots/21-systems.png" alt="Several systems on one drive" width="32%"> <img src="assets/screenshots/8-eject.png" alt="Two USB drives, ready to eject" width="32%"> <img src="assets/screenshots/13-map.png" alt="Time zone map" width="32%"></p>
+
 <details>
 <summary><b>🧠 How it works, in 20 seconds</b></summary>
 
