@@ -1,0 +1,22 @@
+#!/bin/sh
+# diag: one screen with what matters when a drive is not recognized, short enough
+# for a photo. Only reads. A task blocked in "usb" or "scsi" code means that the
+# kernel is stuck with a drive that was pulled out; no menu can fix that.
+echo "== PS5-HyperVenom diag, $(cut -d. -f1 /proc/uptime) s"
+echo "== USB"
+for d in /sys/bus/usb/devices/*; do
+    [ -f "$d/idVendor" ] || continue
+    case ${d##*/} in usb*) continue ;; esac
+    echo "${d##*/} $(cat "$d/idVendor"):$(cat "$d/idProduct") $(cat "$d/speed" 2>/dev/null) $(cat "$d/product" 2>/dev/null)"
+done
+echo "== disks"
+grep -vE 'loop|ram|^major|^$' /proc/partitions
+grep '^/dev/' /proc/mounts | cut -c1-70
+echo "== blocked tasks"
+for p in /proc/[0-9]*; do
+    { read -r s < "$p/stat"; } 2>/dev/null || continue
+    case ${s##*) } in D*) ;; *) continue ;; esac
+    echo "$(cat "$p/comm" 2>/dev/null): $(sed 's/^\[<[^>]*>\] //; s/+.*//' "$p/stack" 2>/dev/null | sed 8q | tr '\n' ' ')"
+done
+echo "== kernel"
+dmesg | grep -iE 'usb|uas|scsi|sd[a-z]|ext4|xhci|blocked' | tail -n 12 | cut -c1-110

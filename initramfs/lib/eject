@@ -1,0 +1,67 @@
+#!/bin/sh
+# eject DISK [--own]   (for example: sdb)
+# Makes a USB drive safe to unplug: unmounts it, writes what is pending, lets go of
+# it and stops its motor. Refuses if anything is still using it.
+# The adapter stays connected on purpose: if its port were cut, the kernel would
+# ignore whatever is plugged into the same adapter later. usbwatch looks after it.
+# --own: it is the drive that HyperVenom itself started from.
+HV=/hypervenom state=${HV_STATE:-/run/hypervenom} sys=${HV_SYS:-/sys}
+. "$HV/lang"
+say() { "$HV/log" "eject: $1"; t "$@" > "$state/message"; }
+[ -n "$1" ] && [ -e "$sys/block/$1" ] || { say 'That drive is no longer connected.' 'Ese disco ya no está conectado.' "Ce disque n'est plus branché." 'Dieses Laufwerk ist nicht mehr angeschlossen.'; exit 1; }
+
+usb=$(readlink -f "$sys/block/$1")
+name=$(cat "$usb/device/model" 2>/dev/null | tr -s ' \t' ' ' | sed 's/ $//')
+name="${name:-USB} ($1)"
+while [ -n "$usb" ] && [ ! -e "$usb/idVendor" ]; do usb=${usb%/*}; done
+[ -n "$usb" ] || { say "$name is not a USB drive." "$name no es un disco USB." "$name n'est pas un disque USB." "$name ist kein USB-Laufwerk."; exit 1; }
+
+# Every drive behind the same adapter goes with it.
+disks= generic=
+for d in "$sys"/block/*; do
+    case $(readlink -f "$d") in "$usb"/*) disks="$disks ${d##*/}" ;; esac
+done
+
+# The log may be on its way to this drive.
+n=0
+while [ -e "$state/saving" ] && [ "$n" -lt 15 ]; do sleep 1; n=$((n + 1)); done
+
+busy() { say "$name is still in use. Do not unplug it; try again in a few seconds." \
+        "$name sigue en uso. No lo desconectes; prueba otra vez en unos segundos." \
+        "$name est encore utilisé. Ne le débranche pas ; réessaie dans quelques secondes." \
+        "$name wird noch benutzt. Nicht abziehen; versuche es in ein paar Sekunden erneut."; exit 1; }
+for d in $disks; do
+    while read -r dev dir _; do
+        case $dev in "/dev/$d"|"/dev/$d"[0-9]*|"/dev/$d"p[0-9]*) umount "$dir" || busy ;; esac
+    done < /proc/mounts
+done
+sync
+for d in $disks; do
+    for dev in "/dev/$d" "/dev/$d"[0-9]*; do
+        [ ! -b "$dev" ] || "$HV/hvui" --free "$dev" || busy
+    done
+done
+for d in $disks; do
+    blockdev --flushbufs "/dev/$d" 2>/dev/null
+    # The kernel flushes the cache of the drive itself when it lets go of it.
+    scsi=$(readlink -f "$sys/block/$d/device") sg=$(readlink "$sys/block/$d/device/generic") sg=${sg##*/}
+    if [ -n "$sg" ] && echo "${scsi##*/}" 2>/dev/null > "$sys/bus/scsi/drivers/sd/unbind"; then
+        generic="$generic $sg"
+    else echo 1 > "$sys/block/$d/device/delete" || busy; fi
+done
+n=0
+for d in $disks; do
+    while [ -e "$sys/block/$d" ] && [ "$n" -lt 20 ]; do sleep 1; n=$((n + 1)); done
+    [ ! -e "$sys/block/$d" ] || busy
+done
+for g in $generic; do "$HV/hvui" --drive-stop "/dev/$g" || "$HV/log" "eject: $g did not stop its motor"; done
+if [ -n "$generic" ]; then
+    mkdir -p "$state/ejected"; echo "$usb $(cat "$usb/devnum")$generic" > "$state/ejected/${usb##*/}"
+    "$HV/usbwatch" --ensure
+fi
+if [ "$2" = --own ]; then
+    say "HyperVenom is already in RAM. You can unplug its drive: $name." \
+        "HyperVenom ya está en la RAM. Puedes desconectar su disco: $name." \
+        "HyperVenom est déjà en RAM. Tu peux débrancher son disque : $name." \
+        "HyperVenom ist schon im RAM. Du kannst sein Laufwerk abziehen: $name."
+else say "You can unplug $name now." "Ya puedes desconectar $name." "Tu peux maintenant débrancher $name." "Du kannst $name jetzt abziehen."; fi

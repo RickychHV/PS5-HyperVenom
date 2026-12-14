@@ -1,0 +1,81 @@
+#!/bin/sh
+# Early setup. Reuses the hooks of the stock initramfs-tools image for udev,
+# modules, console font and keymap. Mounts a disk only
+# to save the log, and only if the command line asks for it.
+HV=/hypervenom state=/run/hypervenom
+mkdir -p /dev /proc /sys /run /tmp /var/lock
+mount -t sysfs -o nodev,noexec,nosuid sysfs /sys
+mount -t proc -o nodev,noexec,nosuid proc /proc
+mount -t devtmpfs -o nosuid,mode=0755 udev /dev
+[ -h /dev/fd ] || ln -s /proc/self/fd /dev/fd
+mkdir -p /dev/pts
+mount -t devpts -o noexec,nosuid,gid=5,mode=0620 devpts /dev/pts
+mount -t tmpfs -o nodev,nosuid,size=10%,mode=0755 tmpfs /run
+mkdir -p /run/hypervenom /run/initramfs
+"$HV/log" "setup started"
+"$HV/light" busy
+"$HV/clock"
+"$HV/reload" --restore
+mount -t cgroup2 -o nosuid,nodev,noexec cgroup2 /sys/fs/cgroup
+# Ctrl+Alt+Del sends a signal to PID 1, which ignores it, instead of resetting.
+echo 0 > /proc/sys/kernel/ctrl-alt-del
+
+export MODPROBE_OPTIONS=-qb quiet=n debug='' rootmnt=/root ROOT='' DPKG_ARCH=''
+[ -r /conf/arch.conf ] && . /conf/arch.conf
+if [ -r /scripts/functions ]; then
+    . /scripts/functions
+    run_scripts /scripts/init-top
+    load_modules
+    udevadm settle --timeout=10
+fi
+
+# The PS5 GPU may come up before its HDMI link is ready: ask the connectors to
+# look again until one reports a display, then unblank the console.
+"$HV/log" "udev and modules ready"
+"$HV/thermal" --ensure # as soon as it can work: the screen may take long
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    grep -qx connected /sys/class/drm/card*-*/status 2>/dev/null && break
+    "$HV/log" "no display yet, asking again"
+    for s in /sys/class/drm/card*-*/status; do
+        [ -w "$s" ] && echo detect > "$s"
+    done
+    sleep 2
+done
+for b in /sys/class/graphics/fb*/blank; do
+    [ -w "$b" ] && echo 0 > "$b"
+done
+# Shows on the screen what is going on until the menu opens: the last messages of
+# the kernel, then everything new. hypervenom.verbose=0 leaves this out.
+if ! grep -qw 'hypervenom.verbose=0' /proc/cmdline; then
+    . "$HV/lang"
+    read -r level _ < /proc/sys/kernel/printk
+    { printf '\033[2J\033[H'; dmesg | tail -n 24 | cut -c1-150
+      echo; echo "   PS5-HyperVenom"; sed 's/^/   /' "$state/log"; } 2>/dev/null > /dev/tty1
+    echo 7 2>/dev/null > /proc/sys/kernel/printk
+    : > "$state/verbose"
+fi
+"$HV/log" "setup finished"
+# Saved before the menu, so there is a record even if the screen stays black.
+"$HV/log" --save
+# The fan guard first; the rest of the drivers load while the menu is shown.
+"$HV/thermal" --ensure
+( "$HV/bluetooth" fetch; "$HV/hardware"; "$HV/wifi-test" & "$HV/bluetooth" start ) </dev/null >/dev/null 2>&1 &
+"$HV/usbwatch" --ensure
+if [ -e "$state/verbose" ]; then
+    n=0
+    while [ ! -e "$state/hardware-done" ] && [ "$n" -lt 40 ]; do sleep .2; n=$((n + 1)); done
+    echo "${level:-4}" 2>/dev/null > /proc/sys/kernel/printk
+    rm -f "$state/verbose"
+    {
+        echo
+        echo "   $(t Console Consola Console Konsole): $(cat /sys/class/dmi/id/product_name 2>/dev/null)  ·  Linux $(uname -r)"
+        echo "   $(t 'Memory' 'Memoria' 'Mémoire' 'Speicher'): $(awk '/^MemTotal/ { t = $2 } /^MemAvailable/ { a = $2 } END { printf "%.1f / %.1f GB", a / 1048576, t / 1048576 }' /proc/meminfo)"
+        echo "   $(t 'Temperature' 'Temperatura' 'Température' 'Temperatur'): $(cat "$state/temperature" 2>/dev/null) °C"
+        for d in /sys/block/sd*; do
+            [ ! -e "$d" ] || echo "   $(t Drive Disco Disque Laufwerk): ${d##*/}  ·  $(($(cat "$d/size") / 1953125)) GB  ·  $(cat "$d/device/model")"
+        done
+        echo; echo "   $(t 'Everything is in RAM. Opening the menu...' 'Todo está en la RAM. Abriendo el menú...' 'Tout est en RAM. Ouverture du menu...' 'Alles ist im RAM. Das Menü wird geöffnet...')"
+    } 2>/dev/null > /dev/tty1
+    sleep 3 # time to read it
+fi
+exit 0

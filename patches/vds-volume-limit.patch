@@ -1,0 +1,36 @@
+--- a/src/vds_protocol.cc
++++ b/src/vds_protocol.cc
+@@ -15,6 +15,7 @@
+ #include <stdexcept>
+ #include <string>
+ 
++#include <cmath>
+ #include <opus/opus.h>
+ 
+ #include "uapi/vds.h"
+@@ -195,6 +196,11 @@
+   return static_cast<std::int16_t>(std::clamp(mixed, -32768, 32767));
+ }
+ 
++// PS5-HyperVenom: full scale is painfully loud in headphones, and the volume that
++// the host asks for is not applied. 100 % is what 60 % was before (0.6 cubed, the
++// curve of the volume bar). The haptics are not touched.
++constexpr double kSpeakerGain = 0.6 * 0.6 * 0.6;
++
+ std::array<opus_int16, kSpeakerOpusFrames * kSpeakerChannels>
+ resample_speaker_pcm(std::span<const std::int16_t> pcm,
+                      std::size_t pcm_frames) {
+@@ -210,10 +216,12 @@
+     const std::size_t next_frame = std::min(source_frame + 1, pcm_frames - 1);
+ 
+     for (std::size_t channel = 0; channel < kSpeakerChannels; ++channel) {
+-      opus_pcm[frame * kSpeakerChannels + channel] =
++      const auto sample =
+           lerp_i16(pcm[source_frame * kSpeakerChannels + channel],
+                    pcm[next_frame * kSpeakerChannels + channel], fraction,
+                    kSpeakerOpusFrames);
++      opus_pcm[frame * kSpeakerChannels + channel] =
++          static_cast<opus_int16>(std::lround(sample * kSpeakerGain));
+     }
+   }
+ 

@@ -1,0 +1,132 @@
+#!/bin/sh
+# Subcartridges: several systems on one drive, an extra to the normal cartridges.
+# An ext4 partition holds them as files: cartuchos/NAME.img, each one an ext4
+# filesystem with a whole Linux system. Once its file is open as a loop device, the
+# rest of HyperVenom treats it like any other drive. They are named PARTITION#UUID,
+# for example /dev/sdb1#1234-..., where UUID is the one inside the file.
+#
+# subcart list PARTITION PROBE INFO DISK  rows for scan (PROBE: where it is mounted, read only): "sub" for
+#                                         a system, "subno" for a file that is not, "box" for the drive itself
+# subcart open PARTITION#UUID             prints the loop device
+# subcart watch                           prints what to do about the free space: "low", "full" or nothing
+# subcart trim MOUNTPOINT                 a closed system gives the space it does not use back to the drive
+# subcart close                           lets go of the file and of the drive
+HV=${HV_DIR:-/hypervenom} state=${HV_STATE:-/run/hypervenom}
+carrier=$state/carrier
+. "$HV/lang"
+say() { "$HV/log" "subcart: $1"; t "$@" > "$state/message"; }
+uuid_of() { blkid -c /dev/null -s UUID -o value "$1" 2>/dev/null; }
+free_mb() { df -Pk "$1" | awk 'NR == 2 { print int($4 / 1024) }'; }
+# Sparse files grow while the system runs: without space in the drive, it would see disk errors.
+low=2048 full=400
+
+attach() { # FILE -> $loop
+    loop=$(losetup -f) && [ -n "$loop" ] && losetup "$loop" "$1" >/dev/null 2>&1
+}
+
+list() {
+    part=$1 probe=$2 info=$3 disk=$4
+    inner=$state/probe-sub; mkdir -p "$inner"
+    uuids= good=0
+    for f in "$probe"/cartuchos/*.img; do
+        [ -f "$f" ] && [ ! -h "$f" ] && uuids="$uuids $(uuid_of "$f")"
+    done
+    for f in "$probe"/cartuchos/*.img; do
+        [ -f "$f" ] && [ ! -h "$f" ] || continue
+        file=$(printf '%s' "${f##*/}" | tr '\t' ' ')
+        uuid=$(uuid_of "$f")
+        name= cpu= why= st=subno
+        if [ "$(blkid -c /dev/null -s TYPE -o value "$f" 2>/dev/null)" != ext4 ] || [ -z "$uuid" ]; then
+            why=$(t 'It is not a subcartridge' 'No es un subcartucho' "Ce n'est pas une sous-cartouche" 'Das ist keine Unterkassette')
+        elif [ "$(echo "$uuids" | tr ' ' '\n' | grep -cx "$uuid")" != 1 ]; then
+            why=$(t 'Another file is an exact copy of it: remove one of them' 'Hay otro archivo que es copia exacta: quita uno de los dos' \
+                'Un autre fichier en est la copie exacte : retires-en un' 'Eine andere Datei ist eine exakte Kopie: Entferne eine davon')
+        elif attach "$f"; then
+            if mount -t ext4 -o ro,noload,nosuid,nodev,noexec "$loop" "$inner" 2>/dev/null; then
+                if [ -e "$inner/sbin/init" ] || [ -h "$inner/sbin/init" ]; then
+                    name=$(sed -n 's/^PRETTY_NAME=//p' "$inner/usr/lib/os-release" 2>/dev/null | sed 1q | tr -d "\"'")
+                    for x in usr/lib/systemd/systemd lib/systemd/systemd usr/sbin/init sbin/init usr/bin/init; do
+                        [ -f "$inner/$x" ] && [ ! -h "$inner/$x" ] || continue
+                        cpu=$("$HV/hvui" --machine "$inner/$x") && break
+                    done
+                    case $cpu in x86-64|x86|'') st=sub; good=$((good + 1)) ;;
+                        *) why=$(t "Made for $cpu processors, not for the PS5" "Es para procesadores $cpu, no para la PS5" \
+                            "Conçu pour les processeurs $cpu, pas pour la PS5" "Für $cpu-Prozessoren, nicht für die PS5") ;; esac
+                else why=$(t 'There is no Linux system in it' 'No tiene un sistema Linux' 'Aucun système Linux dedans' 'Enthält kein Linux-System'); fi
+                umount "$inner"
+            else why=$(t 'It may be damaged' 'Puede estar dañado' 'Il est peut-être endommagé' 'Vielleicht beschädigt'); fi
+            losetup -d "$loop" >/dev/null 2>&1
+        else why=$(t 'It could not be opened' 'No se pudo abrir' "Impossible de l'ouvrir" 'Konnte nicht geöffnet werden'); fi
+        [ "$disk" = - ] || echo "$disk" >> "$state/shown"
+        title=${file%.img}
+        used=$(du -k "$f" 2>/dev/null | awk '{ printf "%.1f", $1 / 1048576 }')
+        detail="${name:-$(t 'Subcartridge' 'Subcartucho' 'Sous-cartouche' 'Unterkassette')}  ·  $(t "uses $used GB" "ocupa $used GB" "occupe $used Go" "belegt $used GB")"
+        [ -z "$why" ] || detail=$why
+        [ "$st" = sub ] || uuid=$file # only a system that can start needs its UUID, and copies share it
+        # Names and details are cut by the menu; the device and the key never are.
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t-\n' "$st" "$part#$uuid" "$part-sub-$uuid" "$title" "$detail" "$disk"
+    done
+    [ -n "$uuids" ] || return 0
+    # The drive itself, for the list of drives: the menu opens it on a screen of its own.
+    case $good in 1) n=$(t '1 system' '1 sistema' '1 système' '1 System') ;; *) n=$(t "$good systems" "$good sistemas" "$good systèmes" "$good Systeme") ;; esac
+    printf 'box\t%s\t%s\t%s\t%s\t%s\t-\n' "$part" "$part-box" "$(t 'Drive with systems' 'Disco con sistemas' 'Disque avec systèmes' 'Laufwerk mit Systemen')" "$n  ·  $info" "$disk"
+}
+
+open_() {
+    part=${1%%#*} uuid=${1#*#}
+    case $uuid in ''|*[!A-Za-z0-9-]*) say 'That subcartridge is not valid.' 'Ese subcartucho no es válido.' "Cette sous-cartouche n'est pas valide." 'Diese Unterkassette ist ungültig.'; exit 1 ;; esac
+    mkdir -p "$carrier"
+    "$HV/hvui" --free "$part" || { say "$part is still in use. Try again in a few seconds." "$part sigue en uso. Prueba otra vez en unos segundos." \
+        "$part est encore utilisé. Réessaie dans quelques secondes." "$part wird noch benutzt. Versuche es in ein paar Sekunden erneut."; exit 1; }
+    e2fsck -p "$part" >&2
+    [ $? -lt 4 ] || { say "The drive needs a manual check: e2fsck $part" "El disco necesita una revisión manual: e2fsck $part" \
+        "Le disque doit être vérifié à la main : e2fsck $part" "Das Laufwerk muss von Hand geprüft werden: e2fsck $part"; exit 1; }
+    mount -t ext4 -o rw,nosuid,nodev,noexec "$part" "$carrier" || { say "Could not mount $part" "No se pudo montar $part" "Impossible de monter $part" "$part konnte nicht eingehängt werden"; exit 1; }
+    image= n=0
+    for f in "$carrier"/cartuchos/*.img; do
+        [ -f "$f" ] && [ ! -h "$f" ] && [ "$(uuid_of "$f")" = "$uuid" ] && image=$f n=$((n + 1))
+    done
+    [ "$n" = 1 ] || { umount "$carrier"; say 'That subcartridge is no longer on the drive.' 'Ese subcartucho ya no está en el disco.' "Cette sous-cartouche n'est plus sur le disque." 'Diese Unterkassette ist nicht mehr auf dem Laufwerk.'; exit 1; }
+    free=$(free_mb "$carrier")
+    [ "${free:-0}" -ge "$low" ] || { umount "$carrier"; say "The drive is almost full ($free MB free). Free at least 2 GB before starting its systems." \
+        "El disco está casi lleno (quedan $free MB). Libera al menos 2 GB antes de iniciar sus sistemas." \
+        "Le disque est presque plein ($free Mo libres). Libère au moins 2 Go avant de démarrer ses systèmes." \
+        "Das Laufwerk ist fast voll ($free MB frei). Gib mindestens 2 GB frei, bevor du seine Systeme startest."; exit 1; }
+    attach "$image" || { umount "$carrier"; say 'The subcartridge could not be opened.' 'No se pudo abrir el subcartucho.' "Impossible d'ouvrir la sous-cartouche." 'Die Unterkassette konnte nicht geöffnet werden.'; exit 1; }
+    echo "$loop" > "$state/sub-loop"
+    "$HV/log" "subcart: ${image##*/} of $part is $loop, $free MB free"
+    echo "$loop"
+}
+
+trim() { # A minute at most: what is left waits for the next time.
+    sync; before=$(free_mb "$carrier")
+    fstrim "$1" 2>>"$state/log" &
+    job=$! n=0
+    while kill -0 "$job" 2>/dev/null && [ "$n" -lt 300 ]; do sleep .2; n=$((n + 1)); done
+    kill -9 "$job" 2>/dev/null; wait "$job" 2>/dev/null; rc=$?
+    sync; "$HV/log" "subcart: gave back $(($(free_mb "$carrier") - before)) MB to the drive (status $rc, $((n / 5)) s)"
+}
+
+close_() {
+    if [ -s "$state/sub-loop" ]; then
+        read -r loop < "$state/sub-loop"; rm -f "$state/sub-loop"
+        losetup -d "$loop" >/dev/null 2>&1 || "$HV/log" "subcart: $loop is busy"
+    fi
+    if [ -e "$state/drive-lost" ]; then umount -l "$carrier"; return; fi
+    sync; n=0
+    until umount "$carrier" 2>/dev/null; do
+        grep -q " $carrier " /proc/mounts || return 0
+        n=$((n + 1))
+        [ "$n" -lt 15 ] || { "$HV/log" "subcart: the drive is busy"; umount -l "$carrier"; return; }
+        sleep 1
+    done
+}
+
+case $1 in
+    list) list "$2" "$3" "$4" "$5" ;;
+    open) open_ "$2" ;;
+    watch) free=$(free_mb "$carrier"); [ "${free:-9999}" -ge "$full" ] || { echo full; exit; }; [ "${free:-9999}" -ge "$low" ] || echo low ;;
+    trim) trim "$2" ;;
+    close) close_ ;;
+    *) echo "usage: subcart list|open|watch|trim|close" >&2; exit 2 ;;
+esac

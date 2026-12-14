@@ -1,0 +1,37 @@
+#!/bin/sh
+# light STATE: says what is going on with the light of the PS5, so that the user
+# knows it even with a black screen. The rule: while it breathes, do not unplug.
+#   busy     blue, breathing         wait: starting, closing or stopping a drive
+#   menu     purple                  the menu is waiting
+#   running  white                   a system is running
+#   unplug   orange                  the drive was ejected and can be unplugged
+#   problem  pink, breathing fast    something failed: the screen says what
+#   idle     back to the menu, but keep "unplug" and "problem" until the next choice
+#   heat / cool   orange, breathing, over any other state (see thermal)
+# The kernel does not know which effect is on, so the state is kept in a file,
+# which the menu reads too. hypervenom.light=off leaves the light alone.
+HV=/hypervenom
+state=${HV_STATE:-/run/hypervenom} leds=${HV_LEDS:-/sys/class/leds}
+[ -e "$leds/ps5:off:indicator/brightness" ] || exit 0
+grep -qw 'hypervenom.light=off' /proc/cmdline && exit 0
+now=
+read -r now 2>/dev/null < "$state/light"
+case $1 in
+    busy|menu|running|unplug|problem) now=$1 ;;
+    idle) case $now in unplug|problem) exit 0 ;; esac; now=menu ;;
+    heat) [ ! -e "$state/light-heat" ] || exit 0; : > "$state/light-heat" ;;
+    cool) [ -e "$state/light-heat" ] || exit 0; rm -f "$state/light-heat" ;;
+    *) echo "light: unknown state: $1" >&2; exit 2 ;;
+esac
+echo "${now:=menu}" > "$state/light"
+case $now in
+    busy) effect=blue_breathe ;;
+    menu) effect=purple ;;
+    running) effect=white_medium ;;
+    unplug) effect=orange_dim ;;
+    problem) effect=pink_breathe_fast ;;
+esac
+[ ! -e "$state/light-heat" ] || effect=orange_breathe
+"$HV/log" "light: $1 ($effect)"
+echo 255 2>/dev/null > "$leds/ps5:$effect:indicator/brightness"
+exit 0

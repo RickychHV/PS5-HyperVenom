@@ -1,0 +1,21 @@
+#!/bin/sh
+# Undo setup, so that the stock /init finds the state it expects.
+state=/run/hypervenom
+n=0
+while [ ! -e "$state/hardware-done" ] && [ "$n" -lt 30 ]; do sleep 1; n=$((n + 1)); done
+read -r pid 2>/dev/null < "$state/thermal.pid" && kill "$pid"
+read -r pid 2>/dev/null < "$state/usbwatch.pid" && kill "$pid"
+rm -f "$state/light-heat"; /hypervenom/light running
+udevadm control --exit 2>/dev/null
+if read -r loop 2>/dev/null < "$state/hardware-loop"; then
+    for f in /usr/lib/firmware/*; do
+        case $(readlink "$f") in "$state"/hw/*) rm -f "$f" ;; esac
+    done
+    umount "/usr/lib/modules/$(uname -r)"
+    umount "$state/hw"
+    losetup -d "$loop"
+fi
+for m in /sys/fs/cgroup /dev/pts /dev /run /sys /proc; do
+    umount -l "$m"
+done
+exit 0

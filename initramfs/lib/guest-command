@@ -1,0 +1,71 @@
+#!/bin/sh
+# hypervenom: go back to the HyperVenom menu, after a warning to save the work.
+# Inside a cartridge the RAM manager lends this command to the guest, which is
+# closed in order. On a normally booted system it starts the manager with kexec.
+#   hypervenom            ask in the terminal
+#   hypervenom --window   ask in a window (used by the icon of the applications menu)
+case ${LC_ALL:-${LC_MESSAGES:-$LANG}} in
+    es*) failed="El sistema no se pudo cerrar. Sigue abierto y no se perdió nada."
+        title='Volver a HyperVenom' yes='Cerrar todo y volver' no='Cancelar' keys='(s/n)'
+        text='Guarda tus cambios antes de continuar.
+
+Se cerrarán todos los programas y volverás al menú de HyperVenom. Lo que no hayas guardado se perderá.' ;;
+    fr*) failed="Le système n'a pas pu être fermé. Il est toujours ouvert et rien n'est perdu."
+        title='Retour à HyperVenom' yes='Tout fermer et revenir' no='Annuler' keys='(o/n)'
+        text="Enregistre ton travail avant de continuer.
+
+Tous les programmes seront fermés et tu reviendras au menu HyperVenom. Ce qui n'est pas enregistré sera perdu." ;;
+    de*) failed="Das System konnte nicht beendet werden. Es läuft weiter und nichts ging verloren."
+        title='Zurück zu HyperVenom' yes='Alles schließen und zurück' no='Abbrechen' keys='(j/n)'
+        text='Speichere deine Arbeit, bevor du fortfährst.
+
+Alle Programme werden beendet und du kehrst zum HyperVenom-Menü zurück. Nicht Gespeichertes geht verloren.' ;;
+    *) failed="The system could not be closed. It is still running and nothing was lost."
+        title='Back to HyperVenom' yes='Close all and go back' no='Cancel' keys='(y/n)'
+        text='Save your work before you continue.
+
+Every program will be closed and you will return to the HyperVenom menu. Anything not saved will be lost.' ;;
+esac
+
+case $1 in
+    --yes) ;;
+    --window)
+        if command -v zenity >/dev/null; then
+            zenity --question --default-cancel --width=420 --title="$title" --text="$text" \
+                --ok-label="$yes" --cancel-label="$no" || exit 1
+        elif command -v kdialog >/dev/null; then
+            kdialog --title "$title" --warningcontinuecancel "$text" --continue-label "$yes" || exit 1
+        else
+            # No way to ask in a window: never close anything without asking.
+            exec x-terminal-emulator -e hypervenom
+        fi ;;
+    *)
+        printf '\n%s\n\n%s ' "$text" "$yes? $keys"
+        read -r a
+        case $a in y|Y|s|S|o|O|j|J) ;; *) exit 1 ;; esac ;;
+esac
+
+if [ -e /run/hypervenom-cartridge ]; then
+    off=poweroff
+    if command -v systemctl >/dev/null; then off='systemctl poweroff'; fi
+    # Without privileges the guest may refuse: the session is not on a screen of
+    # its own, or somebody else is logged in. Then ask as administrator. Programs
+    # that block a shutdown, such as a system update, are still respected.
+    $off && exit 0
+    [ "$(id -u)" != 0 ] || exit 1
+    if [ "$1" = --window ]; then
+        pkexec $off && exit 0
+        if command -v zenity >/dev/null; then zenity --error --title="$title" --text="$failed"
+        elif command -v kdialog >/dev/null; then kdialog --title "$title" --error "$failed"; fi
+    elif command -v sudo >/dev/null; then sudo $off && exit 0
+    else su -c "$off" && exit 0; fi
+    echo "$failed" >&2; exit 1
+elif [ -x /usr/local/sbin/ps5-hypervenom ]; then
+    if [ "$(id -u)" = 0 ]; then /usr/local/sbin/ps5-hypervenom
+    # No password window if the user may already do this without one.
+    elif sudo -n -l /usr/local/sbin/ps5-hypervenom >/dev/null 2>&1; then sudo -n /usr/local/sbin/ps5-hypervenom
+    elif [ "$1" = --window ]; then pkexec /usr/local/sbin/ps5-hypervenom
+    else sudo /usr/local/sbin/ps5-hypervenom; fi
+else
+    echo "HyperVenom is not installed here (no /usr/local/sbin/ps5-hypervenom)" >&2; exit 1
+fi

@@ -1,0 +1,73 @@
+#!/bin/sh
+# PS5-HyperVenom bridge: PID 1 of the first kernel on a HyperVenom-only USB drive.
+# The loader of the PS5 only takes one old kernel. This finds the drive, checks the
+# newer kernel and the HyperVenom image, copies them to RAM and jumps to them.
+# The graphics driver is not loaded here, so the screen stays black for a while.
+# What happened is written to hypervenom/registro/puente.txt. A drive that cannot be
+# written is fine: only the record is lost.
+export PATH=/bin HOME=/
+if [ -z "$HV_TEST" ]; then
+    mount -t proc proc /proc; mount -t sysfs sysfs /sys; mount -t devtmpfs devtmpfs /dev
+fi
+exec </dev/null >/dev/console 2>&1
+echo "HyperVenom: looking for the USB drive / buscando la memoria USB"
+
+why='the drive was not found / no se encontro la memoria'
+drive() { # the partition with the files, read-only
+    for d in /dev/sd*; do
+        [ -b "$d" ] || continue
+        mount -t vfat -o ro,iocharset=cp437 "$d" /usb 2>/dev/null || continue
+        [ ! -f /usb/hypervenom/hypervenom.img ] || return 0
+        umount /usb
+    done
+    return 1
+}
+# The messages of the kernel. /dev/kmsg never ends, so it is stopped.
+kernel_log() { cat /dev/kmsg & sleep 1; kill $!; }
+note() { # TEXT: the record of this start; the one before is kept as puente-anterior.txt
+    echo "HyperVenom: $1"
+    mount -o remount,rw /usb 2>/dev/null || return 0
+    r=/usb/hypervenom/registro; mkdir -p "$r"
+    if [ -z "$noted" ]; then noted=1; [ ! -f "$r/puente.txt" ] || mv -f "$r/puente.txt" "$r/puente-anterior.txt"; fi
+    echo "[$(cut -d' ' -f1 /proc/uptime)] $1" >> "$r/puente.txt"
+    [ -z "$2" ] || kernel_log >> "$r/puente.txt" 2>/dev/null
+    sync; mount -o remount,ro /usb
+}
+noted=
+load() {
+    why='the files are damaged, copy them again / los archivos estan danados, copialos otra vez'
+    while read -r sum name; do
+        case $name in vmlinuz|hypervenom.img|options.txt) ;; *) continue ;; esac
+        cat "/usb/hypervenom/$name" > "/ram/$name" || return 1
+        [ "$(crc32 "/ram/$name" | cut -c1-8)" = "$sum" ] || return 1
+    done < /usb/hypervenom/CRC32
+    [ -s /ram/vmlinuz ] && [ -s /ram/hypervenom.img ] && [ -s /ram/options.txt ] || return 1
+    why='the kernel could not be loaded / no se pudo cargar el kernel'
+    kexec -l /ram/vmlinuz --initrd=/ram/hypervenom.img \
+        --command-line="$(cat /usb/cmdline.txt /ram/options.txt | tr -s '\r\n' '  ')"
+}
+
+n=0
+while [ "$n" -lt "${HV_TEST:-60}" ]; do # cheap card readers are slow, and may reconnect
+    n=$((n + 1))
+    if drive; then
+        [ -n "$noted" ] || note "the PS5 started the bridge / la PS5 abrio el puente (intento $n)"
+        if load; then
+            note "files are fine, jumping / archivos bien, saltando" log
+            umount /usb
+            kexec -e
+            why='the jump failed / fallo el salto'
+        fi
+        umount /usb 2>/dev/null
+        tries=$((${tries:-0} + 1)); [ "$tries" -lt 3 ] || break
+    fi
+    sleep 1
+done
+
+echo "HyperVenom: $why"
+if drive; then note "ERROR: $why" log; umount /usb; fi
+[ -z "$HV_TEST" ] || exit 1
+# Nobody can see a message on a black screen: turning off is the sign.
+echo "Power off in 10 seconds / Se apaga en 10 segundos"; sleep 10
+echo 1 > /proc/sys/kernel/sysrq; echo o > /proc/sysrq-trigger
+while :; do sleep 60; done

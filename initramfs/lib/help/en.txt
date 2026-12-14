@@ -1,0 +1,79 @@
+# What is HyperVenom?
+It is a menu that lives in the RAM of the PS5. Here you choose which Linux to use, without loading everything again from the console.
+
+Think of a console with cartridges:
+• The PS5 with HyperVenom is the console.
+• Each USB drive with Linux is a cartridge.
+• When you close a system you come back here and can use another one.
+
+HyperVenom is not installed on the PS5. If you turn it off completely, it goes back to its normal system and you will need to load Linux again.
+
+What you do inside each system is saved on its drive, as on a PC.
+# Start and come back
+To start: choose a system from the list and press Start. The screen may stay black for some seconds.
+
+To come back to this menu, save your work and use one of these ways:
+• Power off the system from its own menu. The PS5 stays on: you come back here.
+• Open the HyperVenom icon inside the system.
+
+If you choose Restart inside the system, it opens again by itself.
+
+After each system, HyperVenom clears what it left behind. The next one finds everything in order.
+# Plug in and remove drives
+You can plug in a USB drive at any time: it shows up in the list by itself.
+
+Before you remove it, press the eject button, the one with the arrow up. Wait for the notice or the orange light, and then unplug it.
+
+Do not remove the drive of a running system. HyperVenom stays alive, but you lose what you had not saved and the drive may need a repair.
+
+If you plug in a drive and it does not show up, press Detect USB. If that does not help, try another port or cable.
+# Several systems on one drive
+One drive can hold several systems, each one in a file. They are called subcartridges. Those drives have a Systems button: press it and choose one.
+
+• Each system keeps its own programs, files and settings.
+• The file grows with what you use, up to its maximum size.
+• When a system closes, what you deleted becomes free space on the drive.
+• One runs at a time, and only from HyperVenom.
+
+With less than 2 GB left on the drive you will see a warning. If it is about to fill up, the system closes in order so that nothing is damaged.
+
+They go in a folder called cartuchos, on an ext4 partition, with names that end in .img.
+# Is it safe for my PS5?
+HyperVenom runs in RAM and writes nothing to the system of the PS5. Even so, the risk is not zero:
+
+• Heat: Linux can use the whole console. If it gets too hot you get a warning, then the system is closed and in the end the PS5 turns off. Keep the vents clear.
+• Drives: a system can reach the other connected drives. Only use the ones you trust and unplug those you do not need.
+• M.2 SSD: if you have one with PS5 games, Linux may see it. Do not format it.
+• Loading Linux on the PS5 is done with other programs, which have their own risks.
+
+Always keep a copy of your important files somewhere else.
+# The light of the PS5
+The light tells you what is going on even if the screen is black:
+
+• Purple: you are in the menu.
+• Blue, breathing: wait and do not unplug anything.
+• White: a system is running.
+• Orange, steady: you can unplug the drive.
+• Orange, breathing: too hot. Save and close.
+• Pink, fast: there was a problem. Look at the screen.
+
+The easy rule: if the light breathes, do not unplug the drive.
+# Gamepad, keyboard and mouse
+With a gamepad:
+• The left stick moves the pointer and the d-pad jumps between options.
+• The × button chooses and the O button goes back.
+• The touchpad of the DualSense works like a laptop: one finger moves the pointer, a tap chooses and two fingers scroll.
+
+The DualSense gamepad of this console works without a cable: press its PS button once. Do not pair it in any system: it would lose its link with the console. It turns off when a system opens; press PS again. After 10 minutes without use it turns off too. If it does not answer, use its USB cable.
+
+With a keyboard: the arrows move, Enter chooses and Esc goes back. The Terminal needs a keyboard.
+
+With a mouse: click the button of what you want to open.
+# If something goes wrong
+• A system stays black: come back to the menu, choose Safe 1080p and start it again.
+• The system does not answer: hold the button of the PS5 until it turns off, and load Linux again. Anything not saved is lost.
+• It says Twin drives: two drives have the same names, like a clone and its original. Eject one.
+• It says that the drive needs a check: open it on a PC with Linux and repair it with e2fsck.
+• The screen stays black for more than a minute: hold the button of the PS5 until it turns off, and load Linux again.
+
+Windows systems cannot run here: they need their own kernel.

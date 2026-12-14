@@ -1,0 +1,79 @@
+# ¿Qué es HyperVenom?
+Es un menú que vive en la memoria RAM de la PS5. Desde aquí eliges qué Linux usar, sin volver a cargar todo desde la consola.
+
+Piensa en una consola de cartuchos:
+• La PS5 con HyperVenom es la consola.
+• Cada disco USB con Linux es un cartucho.
+• Al cerrar un sistema vuelves aquí y puedes poner otro.
+
+HyperVenom no se instala en la PS5. Si la apagas del todo, vuelve a su sistema normal y tendrás que cargar Linux otra vez.
+
+Lo que haces dentro de cada sistema se guarda en su disco, como en una PC.
+# Iniciar y volver
+Para iniciar: elige un sistema de la lista y pulsa Iniciar. La pantalla puede quedarse negra unos segundos.
+
+Para volver a este menú, guarda tus cambios y usa una de estas formas:
+• Apaga el sistema desde su propio menú. No se apaga la PS5: vuelves aquí.
+• Abre el icono de HyperVenom dentro del sistema.
+
+Si eliges Reiniciar dentro del sistema, se abre otra vez solo.
+
+Después de cada sistema, HyperVenom limpia lo que dejó. Así el siguiente encuentra todo en orden.
+# Conectar y quitar discos
+Puedes conectar un disco USB cuando quieras: aparece solo en la lista.
+
+Antes de quitarlo, pulsa el botón de expulsar, el de la flecha hacia arriba. Espera el aviso o la luz naranja y entonces desconéctalo.
+
+No quites el disco de un sistema en marcha. HyperVenom sigue vivo, pero pierdes lo que no habías guardado y el disco puede necesitar una reparación.
+
+Si conectas un disco y no aparece, pulsa Detectar USB. Si tampoco sale, prueba otro puerto u otro cable.
+# Varios sistemas en un disco
+Un solo disco puede llevar varios sistemas, cada uno en un archivo. Se llaman subcartuchos. Esos discos tienen el botón Sistemas: púlsalo y elige uno.
+
+• Cada sistema guarda sus propios programas, archivos y ajustes.
+• El archivo crece según lo que usas, hasta su tamaño máximo.
+• Al cerrar un sistema, lo que borraste deja espacio libre en el disco.
+• Se abre uno a la vez, y solo desde HyperVenom.
+
+Si quedan menos de 2 GB en el disco, verás un aviso. Si está por llenarse, el sistema se cierra en orden para no dañar nada.
+
+Van en una carpeta llamada cartuchos, en una partición ext4, con nombres que terminan en .img.
+# ¿Es seguro para mi PS5?
+HyperVenom corre en la RAM y no escribe nada en el sistema de la PS5. Aun así, el riesgo no es cero:
+
+• Calor: Linux usa la consola a fondo. Si se calienta demasiado recibes un aviso, después se cierra el sistema y al final se apaga la PS5. No tapes las rejillas.
+• Discos: un sistema puede llegar a los demás discos conectados. Usa solo los que sean de confianza y desconecta los que no necesites.
+• SSD M.2: si tienes uno con juegos de PS5, Linux podría verlo. No lo formatees.
+• Cargar Linux en la PS5 se hace con otros programas, que tienen sus propios riesgos.
+
+Guarda siempre una copia de tus archivos importantes en otro lugar.
+# La luz de la PS5
+La luz te dice qué pasa aunque la pantalla esté negra:
+
+• Morado: estás en el menú.
+• Azul que respira: espera y no desconectes nada.
+• Blanco: hay un sistema en marcha.
+• Naranja fijo: ya puedes quitar el disco.
+• Naranja que respira: demasiado calor. Guarda y cierra.
+• Rosa rápido: hubo un problema. Mira la pantalla.
+
+La regla fácil: si la luz respira, no quites el disco.
+# Mando, teclado y ratón
+Con un mando:
+• El stick izquierdo mueve el puntero y la cruceta salta entre opciones.
+• El botón × elige y el botón O vuelve.
+• El panel táctil del DualSense es como el de una laptop: un dedo mueve el puntero, un toque elige y dos dedos recorren la lista.
+
+El mando DualSense de esta consola funciona sin cable: presiona su botón PS una vez. No lo emparejes en ningún sistema: perdería su enlace con la consola. Al abrir un sistema se apaga; presiona PS otra vez. Tras 10 minutos sin uso también se apaga. Si no responde, usa su cable USB.
+
+Con teclado: las flechas mueven, Enter elige y Esc vuelve. El Terminal necesita un teclado.
+
+Con ratón: haz clic en el botón de lo que quieres abrir.
+# Si algo sale mal
+• Un sistema se queda en negro: vuelve al menú, elige 1080p segura e inícialo otra vez.
+• El sistema no responde: mantén pulsado el botón de la PS5 hasta que se apague y carga Linux otra vez. Se pierde lo que no guardaste.
+• Dice Discos gemelos: hay dos discos con los mismos nombres, como un clon y su original. Expulsa uno.
+• Dice que el disco necesita revisión: ábrelo en una PC con Linux y repáralo con e2fsck.
+• La pantalla sigue negra más de un minuto: mantén pulsado el botón de la PS5 hasta que se apague y carga Linux otra vez.
+
+Los sistemas Windows no se pueden abrir aquí: necesitan su propio kernel.

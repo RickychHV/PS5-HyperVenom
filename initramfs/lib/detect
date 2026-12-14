@@ -1,0 +1,121 @@
+#!/bin/sh
+# detect: the "Detect USB" button. Looks for drives that the kernel missed.
+# Restarts the connection of USB drives that give no disk, the USB ports that look
+# empty, and the USB controllers that the kernel gave up on ("HC died"), which
+# take all their ports with them. Adapters whose drive was ejected, or that have no
+# drive inside, are looked at again: there may be another one now. Never touches a drive that already works, or a
+# keyboard: nothing works on a dead controller.
+# Leaves the result in the message of the menu.
+HV=/hypervenom
+state=${HV_STATE:-/run/hypervenom} sys=${HV_SYS:-/sys} tick=${HV_TICK:-1}
+. "$HV/lang"
+say() { "$HV/log" "detect: $1"; t "$@" > "$state/message"; }
+# A drive of size 0 is an adapter with nothing inside.
+disks() { for b in "$sys"/block/sd*; do [ ! -e "$b" ] || [ "$(cat "$b/size" 2>/dev/null)" = 0 ] || echo "${b##*/}"; done; }
+usb_of() { # DISK -> the folder of its USB device
+    u=$(readlink -f "$sys/block/$1")
+    while [ -n "$u" ] && [ ! -e "$u/idVendor" ]; do u=${u%/*}; done
+    echo "$u"
+}
+# Disks that were pulled out of an adapter that is still connected. Slots of card
+# readers (removable) are left to the kernel, which looks at them by itself.
+hollow() {
+    for b in "$sys"/block/sd*; do
+        [ -e "$b" ] && [ "$(cat "$b/removable" 2>/dev/null)" = 0 ] && [ -n "$(usb_of "${b##*/}")" ] || continue
+        sg=$(readlink "$b/device/generic")
+        [ "$(cat "$b/size")" != 0 ] && [ "$("$HV/hvui" --drive-state "/dev/${sg##*/}" 2>/dev/null)" != absent ] || echo "${b##*/}"
+    done
+}
+ejected() {
+    for f in "$state"/ejected/*; do
+        [ -f "$f" ] || continue
+        read -r d number _ < "$f"; [ "$(cat "$d/devnum" 2>/dev/null)" != "$number" ] || echo "$sys/bus/usb/devices/${d##*/}"
+    done
+}
+# USB drives that are connected but give no disk.
+silent() {
+    for d in "$sys"/bus/usb/devices/*; do
+        name=${d##*/}
+        [ ! -e "$state/ejected/$name" ] || continue
+        [ -f "$d/idVendor" ] && grep -qx 08 "$d/$name":*/bInterfaceClass 2>/dev/null || continue
+        [ -n "$(find "$d/" -type d -name block 2>/dev/null | sed 1q)" ] || echo "$d"
+    done
+}
+# Root hubs with nothing connected.
+empty() {
+    for d in "$sys"/bus/usb/devices/usb*; do
+        [ -e "$d/authorized" ] || continue
+        n=${d##*/usb}
+        for c in "$sys/bus/usb/devices/$n"-[1-9]*; do [ ! -e "$c" ] || continue 2; done
+        echo "$d"
+    done
+}
+# Controllers that died and were not started again, by the last word of the kernel.
+dead() {
+    dmesg | sed -n 's/.*xhci_hcd \([0-9a-f:.]*\): \(HC died\|xHCI Host Controller\).*/\1 \2/p' |
+        awk '{ last[$1] = $2 } END { for (d in last) if (last[d] == "HC") print d }' |
+        while read -r d; do [ ! -e "$sys/bus/pci/devices/$d" ] || echo "$d"; done
+}
+
+pulled=$(hollow)
+before=$(for d in $(disks); do case " $(echo $pulled) " in *" $d "*) ;; *) echo "$d" ;; esac; done)
+died=$(dead)
+again=$(ejected; for d in $pulled; do u=$(usb_of "$d"); echo "$sys/bus/usb/devices/${u##*/}"; done)
+targets=$(for d in $again $(silent; empty); do echo "$d"; done | sort -u)
+"$HV/log" "detect: disks: $(echo $before). restarting: $(for d in $targets; do echo "${d##*/}"; done | tr '\n' ' ')"
+jobs_=
+for d in $died; do
+    "$HV/log" "detect: starting the USB controller $d again"
+    ( echo on > "$sys/bus/pci/devices/$d/power/control"
+      echo "$d" > "$sys/bus/pci/drivers/xhci_hcd/unbind"; sleep "$tick"
+      echo "$d" > "$sys/bus/pci/drivers/xhci_hcd/bind" ) 2>/dev/null &
+    jobs_="$jobs_ $!"
+done
+# A drive that gives no disk may be bad at the fast way to talk (see uas-off).
+for d in $(silent); do "$HV/uas-off" "$(cat "$d/idVendor"):$(cat "$d/idProduct" 2>/dev/null)"; done
+for d in $again; do rm -f "$state/ejected/${d##*/}" "$state/ejected/.${d##*/}".*; done
+for d in $targets; do
+    # In the background: if the kernel is stuck, this would wait for ever.
+    ( echo 0 > "$d/authorized"; sleep "$tick"; echo 1 > "$d/authorized" ) 2>/dev/null &
+    jobs_="$jobs_ $!"
+done
+
+# Up to 20 rounds: hard drives need time to spin up.
+n=0 new=
+while [ "$n" -lt 20 ]; do
+    sleep "$tick"; n=$((n + 1)) new=
+    for d in $(disks); do case " $(echo $before) " in *" $d "*) ;; *) new="$new $d" ;; esac; done
+    [ -z "$new" ] || break
+    # Nothing to wait for if no drive is being started.
+    [ "$n" -lt 8 ] || [ -n "$died$again$(silent)" ] || break
+done
+stuck=
+for p in $jobs_; do ! kill -0 "$p" 2>/dev/null || stuck=1; done
+
+if [ -n "$new" ]; then
+    say "Found:$new" "Encontrado:$new" "Trouvé :$new" "Gefunden:$new"
+elif [ -n "$stuck" ] || [ -n "$(dead)" ]; then
+    "$HV/diag" >> "$state/log" 2>&1
+    "$HV/light" problem
+    say 'USB has stopped working. Restart the PS5 from this menu.' \
+        'El USB dejó de funcionar. Reinicia la PS5 desde este menú.' \
+        "L'USB ne fonctionne plus. Redémarre la PS5 depuis ce menu." \
+        'USB reagiert nicht mehr. Starte die PS5 über dieses Menü neu.'
+elif [ -n "$(silent)" ]; then
+    "$HV/diag" >> "$state/log" 2>&1
+    "$HV/light" problem
+    say 'A USB drive is connected but does not answer. Try another port or cable.' \
+        'Hay un disco USB conectado, pero no responde. Prueba otro puerto u otro cable.' \
+        'Un disque USB est branché mais ne répond pas. Essaie un autre port ou câble.' \
+        'Ein USB-Laufwerk ist angeschlossen, antwortet aber nicht. Nimm einen anderen Anschluss oder ein anderes Kabel.'
+elif [ -n "$died" ]; then
+    say 'The USB ports had stopped working and were started again. Unplug the drive and plug it in again.' \
+        'Los puertos USB habían dejado de funcionar y se reiniciaron. Desconecta el disco y vuelve a conectarlo.' \
+        'Les ports USB ne fonctionnaient plus et ont été relancés. Débranche le disque et rebranche-le.' \
+        'Die USB-Anschlüsse reagierten nicht mehr und wurden neu gestartet. Stecke das Laufwerk ab und wieder an.'
+else
+    say 'No new USB drives. If one is missing, plug it in again or try another port.' \
+        'No hay discos USB nuevos. Si falta alguno, vuelve a conectarlo o prueba otro puerto.' \
+        "Aucun nouveau disque USB. S'il en manque un, rebranche-le ou essaie un autre port." \
+        'Keine neuen USB-Laufwerke. Falls eines fehlt, stecke es neu ein oder nimm einen anderen Anschluss.'
+fi

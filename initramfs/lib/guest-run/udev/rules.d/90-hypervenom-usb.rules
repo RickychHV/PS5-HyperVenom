@@ -1,0 +1,2 @@
+# A USB controller of the PS5 that goes to sleep may never wake up.
+ACTION=="add|change", SUBSYSTEM=="pci", ATTR{class}=="0x0c0330", TEST=="power/control", ATTR{power/control}="on"

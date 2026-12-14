@@ -1,0 +1,16 @@
+#!/bin/sh
+# Sets the clock and the time zone that the loader passed on the command line
+# (hypervenom.time=SECONDS hypervenom.tz=America/Mexico_City). The PS5 gives Linux
+# no clock: without this, it is 1970 until a guest reaches the network.
+state=${HV_STATE:-/run/hypervenom}
+time='' tz=''
+for o in $(cat "${HV_CMDLINE:-/proc/cmdline}"); do
+    case $o in hypervenom.time=*) time=${o#*=} ;; hypervenom.tz=*) tz=${o#*=} ;; esac
+done
+case $tz in ''|/*|*..*|*[!A-Za-z0-9/_+-]*) ;; *) echo "$tz" > "$state/timezone" ;; esac
+case $time in ''|0*|*[!0-9]*) exit 0 ;; esac
+[ "${#time}" = 10 ] || exit 0
+# The boot so far counts too. Never goes back in time.
+time=$((time + $(cut -d. -f1 /proc/uptime)))
+[ "$time" -le "$(date +%s)" ] || date -s "@$time" >/dev/null
+exit 0

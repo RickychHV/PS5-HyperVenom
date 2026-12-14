@@ -1,0 +1,50 @@
+#!/bin/sh
+# cartridge-enter ROOT CGROUP MODULES AUDIO: PID 1 of the guest, until it becomes its init.
+set -e
+root=$1
+if [ -z "$HV_CGROUP_DONE" ]; then
+    echo 0 > "$2/cgroup.procs"
+    export HV_CGROUP_DONE=1
+    exec /hypervenom/unshare --cgroup -- sh "$0" "$@"
+fi
+kver=$(uname -r)
+mount -t proc proc "$root/proc"
+mount -t sysfs sysfs "$root/sys"
+mount --bind /dev "$root/dev"
+mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs "$root/run"
+: > "$root/run/hypervenom-cartridge"
+
+# Lend the drivers, the "hypervenom" command and the PS5 settings. These mounts
+# belong to the guest's namespace, so they vanish with it, and /run is in RAM.
+if [ -e "/usr/lib/modules/$kver/modules.dep" ]; then
+    mount --bind "/usr/lib/modules/$kver" "$root/$3/$kver"
+fi
+cp /hypervenom/guest-command "$root/run/hypervenom-command"
+chmod 755 "$root/run/hypervenom-command"
+mount --bind "$root/run/hypervenom-command" "$root/usr/local/bin/hypervenom" || true
+cp /hypervenom/guest-launcher.desktop "$root/run/hypervenom-launcher"
+mount --bind "$root/run/hypervenom-launcher" "$root/usr/local/share/applications/hypervenom.desktop" || true
+# A generator of systemd takes the guest for a container and adds a login prompt on
+# the screen, over the real one: guest-run masks it (console-getty.service).
+cp -R /hypervenom/guest-run/. "$root/run/"
+: > "$root/run/hypervenom-warning"
+# Keeps the sound on the TV when a gamepad is plugged in. Only a preference: the
+# output that the user chooses in the settings wins.
+[ -z "$4" ] || mount --bind "$root/run/hypervenom-audio.${4##*.}" "$root/$4" || true
+# Only if the user chose it in the menu: a guest keeps its own time zone.
+[ ! -s /run/hypervenom/timezone-chosen ] || cp /run/hypervenom/timezone-chosen "$root/run/hypervenom-timezone"
+grep -qw 'hypervenom.internal-wifi=1' /proc/cmdline ||
+    cp /hypervenom/no-internal-wifi.conf "$root/run/modprobe.d/00-hypervenom-no-internal-wifi.conf"
+
+if [ -e /run/hypervenom/bluetooth/audio ]; then
+    # HyperVenom has the adapter: a second bluetoothd would take the gamepads away.
+    mkdir -p "$root/run/systemd/system"
+    ln -sfn /dev/null "$root/run/systemd/system/bluetooth.service"
+else /hypervenom/bluetooth lend "$root" || true; fi
+
+# Make the disk the real root of this namespace (not a plain chroot), or the
+# guest could not create sandboxes: browsers, Flatpak and systemd need that.
+# busybox switch_root is unusable here: it would erase the RAM system.
+cd "$root"
+mount -o move "$root" /
+exec chroot . /usr/bin/env -i TERM=linux /sbin/init 2>&1

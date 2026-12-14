@@ -1,0 +1,176 @@
+--- a/src/platform/linux/vdsd.cc
++++ b/src/platform/linux/vdsd.cc
+@@ -23,6 +23,7 @@
+ 
+ #include <fcntl.h>
+ #include <poll.h>
++#include <sched.h>
+ #include <signal.h>
+ #include <sys/epoll.h>
+ #include <sys/ioctl.h>
+@@ -75,19 +76,28 @@
+ constexpr auto kInputTraceSlowWriteWarn = std::chrono::milliseconds(5);
+ constexpr auto kOutputTraceSlowWarn = std::chrono::milliseconds(5);
+ constexpr auto kOutputTraceFeatureSlowWarn = std::chrono::milliseconds(20);
+-/*
+- * 0x36 carries both a haptics block and a 10 ms Opus speaker block. Pace the
+- * combined packet at the speaker frame interval; using the 64-byte haptics
+- * duration here lets speaker audio drift into periodic underruns after a few
+- * seconds.
+- */
+-constexpr auto kAudioOutputInterval = std::chrono::milliseconds(10);
+ constexpr auto kHapticsOutputBlockedRetry = std::chrono::milliseconds(2);
+ constexpr auto kBluetoothPreemptWait = std::chrono::milliseconds(2000);
+ constexpr auto kBluetoothPreemptPoll = std::chrono::milliseconds(100);
+ constexpr int kInitialFeatureReportPollMs = 5000;
+-constexpr std::size_t kMaxPendingAudioChunks = 8;
+-constexpr std::size_t kFreshPendingAudioChunks = 4;
++/*
++ * PS5-HyperVenom: the original waited "10 ms after the last packet", so every late
++ * wakeup added up, the queue stayed full and packets were thrown away (audible cuts).
++ * Now the packets follow a fixed clock, one window of PCM each (512 frames, 10.67 ms),
++ * with some windows kept in reserve. More reserve: fewer cuts, more delay.
++ */
++constexpr auto kAudioWindow = std::chrono::nanoseconds(
++    vds::kPcmWindowFrames * 1000000000LL / VDS_AUDIO_SAMPLE_RATE);
++constexpr std::size_t kMaxPendingAudioChunks = 16;
++
++std::size_t audio_reserve() { // windows of 10.67 ms, from VDS_AUDIO_RESERVE
++  static const std::size_t value = [] {
++    const char *text = std::getenv("VDS_AUDIO_RESERVE");
++    const int wanted = text ? std::atoi(text) : 3;
++    return static_cast<std::size_t>(std::clamp(wanted, 1, 10));
++  }();
++  return value;
++}
+ constexpr std::uint8_t kTestCommandReportId = 0x80;
+ constexpr std::uint8_t kTestCommandResultReportId = 0x81;
+ constexpr std::uint8_t kTestCommandCompleteStatus = 0x02;
+@@ -172,6 +182,8 @@
+   std::optional<vds::DsState> pending_bt_state;
+   std::optional<vds::BtStateReport> pending_bt_state_report;
+   Clock::time_point next_haptics_send_time{};
++  bool audio_filling = true; // waiting for the reserve, nothing is sent
++  Clock::time_point audio_fill_start{};
+   bool audio_out_stream_active = false;
+   bool audio_in_stream_active = false;
+   bool mic_muted = false;
+@@ -948,6 +960,15 @@
+       ++port.trace_state.queue_dropped_audio_haptics_count;
+     }
+ 
++    if (port.pending_audio_chunks.empty()) {
++      // After a silence, start again with a reserve.
++      if (Clock::now() > port.next_haptics_send_time + kAudioWindow) {
++        port.audio_filling = true;
++      }
++      if (port.audio_filling) {
++        port.audio_fill_start = Clock::now();
++      }
++    }
+     port.pending_audio_chunks.push_back(chunk);
+     ++queued_chunks;
+   }
+@@ -1680,6 +1701,15 @@
+   return false;
+ }
+ 
++// When the next packet has to go. A short sound that never fills the reserve goes too.
++Clock::time_point audio_due(const VirtualPort &port) {
++  if (port.audio_filling &&
++      port.pending_audio_chunks.size() < audio_reserve()) {
++    return port.audio_fill_start + audio_reserve() * kAudioWindow;
++  }
++  return port.next_haptics_send_time;
++}
++
+ int next_wakeup_timeout_ms(std::span<const VirtualPort> ports,
+                            std::span<const ControllerRuntime> controllers) {
+   const auto now = Clock::now();
+@@ -1696,7 +1726,7 @@
+       continue;
+     }
+ 
+-    const auto next_time = ports[*port_index].next_haptics_send_time;
++    const auto next_time = audio_due(ports[*port_index]);
+     if (next_time == Clock::time_point{} || next_time <= now) {
+       return 0;
+     }
+@@ -1710,19 +1740,25 @@
+ bool flush_pending_audio_chunk(VirtualPort &port,
+                                vds::BtL2capBackend &bt_backend,
+                                std::uint32_t trace_flags, vds::Logger &logger) {
++  const auto now = Clock::now();
+   if (port.pending_audio_chunks.empty()) {
++    // Nothing for a whole window after it was due: start again with a reserve.
++    if (!port.audio_filling && now > port.next_haptics_send_time + kAudioWindow) {
++      port.audio_filling = true;
++    }
+     return true;
+   }
+-
+-  const auto now = Clock::now();
+-  if (port.next_haptics_send_time != Clock::time_point{} &&
+-      now < port.next_haptics_send_time) {
++  if (now < audio_due(port)) {
+     return true;
+   }
++  if (port.audio_filling) {
++    port.audio_filling = false;
++    port.next_haptics_send_time = now;
++  }
+ 
+   const bool output_trace = trace_enabled(trace_flags, kTraceOutput);
+   std::size_t stale_dropped = 0;
+-  while (port.pending_audio_chunks.size() > kFreshPendingAudioChunks) {
++  while (port.pending_audio_chunks.size() > audio_reserve() + 4) {
+     port.pending_audio_chunks.pop_front();
+     ++stale_dropped;
+     ++port.trace_state.dropped_audio_haptics_count;
+@@ -1749,16 +1785,15 @@
+       port.headset_plugged);
+   const auto send_start = Clock::now();
+   if (!bt_backend.try_send_output_report(packet)) {
+-    ++port.trace_state.dropped_audio_haptics_count;
++    // The radio is busy. Keep the packet and try again: the reserve covers the wait.
+     ++port.trace_state.blocked_audio_haptics_count;
+-    port.pending_audio_chunks.pop_front();
+     port.next_haptics_send_time = Clock::now() + kHapticsOutputBlockedRetry;
+     if (port.trace_state.blocked_audio_haptics_count == 1 ||
+         port.trace_state.blocked_audio_haptics_count % 1000 == 0) {
+       logger.log(
+           vds::LogScope::Output, vds::LogLevel::Warn,
+           port.path +
+-              " dropped BT 0x36 audio packet after HID queue blocked "
++              " delayed BT 0x36 audio packet after HID queue blocked "
+               "count=" +
+               std::to_string(port.trace_state.blocked_audio_haptics_count) +
+               " pending=" + std::to_string(port.pending_audio_chunks.size()) +
+@@ -1778,7 +1813,16 @@
+     port.pending_bt_state.reset();
+     port.pending_bt_state_report.reset();
+   }
+-  port.next_haptics_send_time = now + kAudioOutputInterval;
++  // From the time it was due, not from now. The small correction brings the queue
++  // back to the reserve after a burst or a wait.
++  const auto queued = static_cast<long long>(port.pending_audio_chunks.size());
++  const auto wanted = static_cast<long long>(audio_reserve()) - 1;
++  port.next_haptics_send_time +=
++      kAudioWindow - std::chrono::microseconds(
++                         std::clamp(queued - wanted, -2LL, 4LL) * 100);
++  if (port.next_haptics_send_time + 4 * kAudioWindow < now) {
++    port.next_haptics_send_time = now;
++  }
+ 
+   if (output_trace) {
+     trace_output_latency(port.path, "audio_bt_send",
+@@ -2172,6 +2216,9 @@
+     install_signal_handler(SIGHUP);
+ 
+     const Options options = parse_platform_args(argc, argv);
++    // A game that uses the whole processor must not delay the sound.
++    const sched_param priority{.sched_priority = 10};
++    (void)::sched_setscheduler(0, SCHED_RR, &priority);
+     vds::Logger logger(options.log_path);
+     logger.log(vds::LogScope::Daemon, vds::LogLevel::Info,
+                "started socket=" + options.socket + " log=" + options.log_path +

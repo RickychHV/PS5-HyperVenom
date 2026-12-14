@@ -1,0 +1,43 @@
+#!/bin/sh
+# keep: with hypervenom.keep-kernel=1 the same kernel goes on after a system is closed
+# (the internal Wi-Fi does not survive a jump, see reload). Takes away what that system
+# left in the kernel and could get in the way of the next one. Known things only, one by
+# one: no picture of the host is taken or restored. Every step may fail without harm.
+HV=/hypervenom state=/run/hypervenom
+# The fan first: a system may have left it on manual.
+for h in "${HV_HWMON:-/sys/class/hwmon}"/*; do
+    [ "$(cat "$h/name" 2>/dev/null)" = ps5_fan ] && [ "$(cat "$h/pwm1_enable")" != 2 ] || continue
+    echo 2 > "$h/pwm1_enable" || { "$HV/log" "keep: the fan is not automatic"; "$HV/light" problem; }
+done
+"$HV/thermal" --ensure
+# Swap of a system that did not close well: the next one could not use its zram.
+"$HV/hvui" --swapoff
+# The security rules of one system would be applied to the programs of the next.
+sec=$state/security n=0
+mkdir -p "$sec"
+if mount -t securityfs securityfs "$sec" 2>/dev/null; then
+    # "name (mode)", or "name//child (mode)": the children go away with their parent.
+    sed -n 's/ ([a-z]*)$//p' "$sec/apparmor/profiles" 2>/dev/null | grep -v '//' > "$state/profiles"
+    while IFS= read -r p; do printf %s "$p" > "$sec/apparmor/.remove" && n=$((n + 1)); done 2>/dev/null < "$state/profiles"
+    umount "$sec"
+fi
+rm -f "$state/profiles"
+# Old addresses: a network manager leaves alone a card that already has one. The cards
+# stay on, and so does the address that each one gives itself.
+for c in /sys/class/net/*; do
+    c=${c##*/}
+    [ "$c" != lo ] && [ -e "/sys/class/net/$c/address" ] || continue
+    ip -4 addr flush dev "$c"
+    ip -6 addr flush dev "$c" scope global
+    # Wi-Fi: leaves the network of the last system, so that the next one can use the card.
+    [ ! -e "/sys/class/net/$c/phy80211" ] || ip link set "$c" down
+done >/dev/null 2>&1
+for r in /sys/class/rfkill/*; do # nor does "airplane mode" go on
+    [ "$(cat "$r/type" 2>/dev/null)" != wlan ] || echo 0 > "$r/soft"
+done 2>/dev/null
+# The internal Wi-Fi as if just turned on, in the background (cartridge waits for it).
+[ -d /sys/module/moal ] && { : > "$state/wifi-renewing"; "$HV/wifi-test" --renew </dev/null >/dev/null 2>&1 & }
+# Names of drives that are gone.
+find /dev -xdev -type l | while IFS= read -r l; do [ -e "$l" ] || rm -f "$l"; done 2>/dev/null
+"$HV/log" "keep: the same kernel goes on, $n security rules removed, $(awk '/^MemAvailable/ { print int($2 / 1024) }' /proc/meminfo) MB free"
+exit 0

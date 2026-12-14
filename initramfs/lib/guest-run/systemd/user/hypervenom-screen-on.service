@@ -1,0 +1,7 @@
+[Unit]
+Description=Keep the screen of the PS5 on
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/bin/sh /run/hypervenom-screen-on

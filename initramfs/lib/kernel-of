@@ -1,0 +1,13 @@
+#!/bin/sh
+# kernel-of ROOT: the version of the newest PS5 kernel of the system in the folder
+# ROOT, or nothing. A PS5 kernel is told apart by its "drivers/ps5": any other one
+# would leave the console with a black screen. It also needs its initramfs.
+root=$1
+for v in $(ls "$root/boot" 2>/dev/null | sed -n 's/^vmlinuz-\([0-9][0-9A-Za-z.+_-]*\)$/\1/p' | sort -t. -k1,1nr -k2,2nr -k3,3nr); do
+    [ -s "$root/boot/vmlinuz-$v" ] && [ -s "$root/boot/initrd.img-$v" ] || continue
+    for m in "$root/usr/lib/modules/$v" "$root/lib/modules/$v"; do
+        [ -d "$m" ] && cat "$m/modules.builtin" "$m/modules.order" 2>/dev/null | grep -q 'drivers/ps5/' || continue
+        echo "$v"; exit 0
+    done
+done
+exit 1

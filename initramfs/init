@@ -1,0 +1,36 @@
+#!/bin/sh
+# PS5-HyperVenom: PID 1. Lives in RAM and must never exit, so it stays tiny:
+# anything that can fail runs in a child process.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/ TERM=linux
+HV=/hypervenom
+
+# Handlers, not '': ignored signals would be inherited and break Ctrl+C in the menu.
+trap : HUP INT QUIT TERM
+
+sh "$HV/setup"
+
+while :; do
+    "$HV/thermal" --ensure; "$HV/usbwatch" --ensure
+    # openvt gives the menu a controlling terminal, so Ctrl+C works in its shell.
+    # If it cannot start the menu, run the menu on the console instead.
+    rm -f /run/hypervenom/started
+    [ -c /dev/tty1 ] && openvt -c 1 -s -w -- "$HV/manager"
+    [ -e /run/hypervenom/started ] || "$HV/manager"
+    # The manager leaves requests in files: openvt hides exit codes. Cartridges run
+    # from here, with the menu closed, because the guest takes over tty1.
+    if [ -s /run/hypervenom/cartridge ]; then
+        read -r dev < /run/hypervenom/cartridge
+        rm -f /run/hypervenom/cartridge
+        sh "$HV/cartridge" "$dev"
+        sh "$HV/reload" # a new kernel for the next one; returns only if it cannot
+        "$HV/bluetooth" start </dev/null >/dev/null 2>&1 &
+        continue
+    fi
+    if [ -e /run/hypervenom/boot-stock ] && [ -x /init.stock ]; then
+        rm -f /run/hypervenom/boot-stock
+        "$HV/log" "handing over to the stock boot"; "$HV/log" --save
+        sh "$HV/teardown"
+        exec env -i TERM=linux /init.stock
+    fi
+    sleep 1
+done

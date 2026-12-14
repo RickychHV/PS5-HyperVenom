@@ -1,0 +1,174 @@
+#!/bin/sh
+# bluetooth start        the DualSense gamepads of this console work in the menu, without a cable
+# bluetooth fetch        takes the pairings to RAM, before the menu may eject their drive
+# bluetooth audio        for a system that starts: HyperVenom keeps the gamepads and shows
+#                        them as if they were on a cable, with their headphone jack (vds)
+# bluetooth stop         leaves the adapter free for the system that starts
+# bluetooth lend ROOT    the system in ROOT knows them too (from cartridge-enter)
+# bluetooth return ROOT  takes away the empty places that "lend" left on its drive
+#
+# Nothing is paired here. Pairing again would give the gamepad a new key and the console
+# would lose it. The loader leaves the keys of the console in ps5-bt-sync.json, on the
+# drive that it starts from: they are read from there and kept only in RAM. They are
+# secret: never put them in a log, on the screen or in a command line.
+HV=/hypervenom state=${HV_STATE:-/run/hypervenom} bt=$state/bluetooth root=$state/bluetooth/root
+pack=${HV_BT_PACK:-$state/hw/bluetooth}
+say() { "$HV/log" "bluetooth: $*"; }
+umask 077
+
+# Reads the export on stdin and writes the files of BlueZ in DIRECTORY/ADAPTER.
+# Only the DualSense: BlueZ also wants the description of each model (dualsense.sdp).
+bonds() { # DIRECTORY ADAPTER
+    data=$(head -c 32768)
+    case $data in '{"version":2,"adapter":null,'*|'{"version":2,"adapter":"'"$2"'",'*) ;; *) return 1 ;; esac
+    mkdir -p "$1/$2/cache"
+    echo "$data" | tr '{' '\n' |
+        sed -nE 's/^"peer":"(([0-9A-F]{2}:){5}[0-9A-F]{2})","name":"DualSense Wireless Controller","type":4,"class":([0-9]{1,8}),"key":"([0-9A-F]{32})"\}.*/\1 \3 \4/p' |
+        while read -r peer class key; do
+            mkdir -p "$1/$2/$peer"
+            {
+                echo '[General]'; echo 'Name=DualSense Wireless Controller'
+                printf 'Class=0x%06x\n' "$class"
+                echo 'SupportedTechnologies=BR/EDR;'; echo 'AddressType=public'
+                echo 'Trusted=true'; echo 'Blocked=false'
+                echo 'Services=00001124-0000-1000-8000-00805f9b34fb;00001200-0000-1000-8000-00805f9b34fb;'
+                echo; echo '[LinkKey]'; echo "Key=$key"; echo 'Type=4'; echo 'PINLength=0'
+                echo; echo '[DeviceID]'; echo 'Source=2'; echo 'Vendor=1356'; echo 'Product=3302'; echo 'Version=256'
+            } > "$1/$2/$peer/info"
+            {
+                echo '[General]'; echo 'Name=DualSense Wireless Controller'
+                echo; echo '[ServiceRecords]'; echo "0x00010001=$(cat "$HV/dualsense.sdp")"
+            } > "$1/$2/cache/$peer"
+        done
+}
+
+# The adapter inside the console, not one that the user plugged in.
+internal() {
+    for h in /sys/class/bluetooth/hci*; do
+        case ${h##*/} in *:*) continue ;; esac
+        [ "$(cat "$h/device/../idVendor" 2>/dev/null):$(cat "$h/device/../idProduct" 2>/dev/null)" = 1286:2059 ] || continue
+        echo "${h##*/hci}"; return 0
+    done
+    return 1
+}
+
+find_export() {
+    mnt=$bt/mnt; mkdir -p "$mnt"
+    for dev in $(blkid -c /dev/null -t TYPE=vfat -o device); do
+        mount -t vfat -o ro,nosuid,nodev,noexec,iocharset=cp437 "$dev" "$mnt" 2>/dev/null || continue
+        [ ! -f "$mnt/ps5-bt-sync.json" ] || cp "$mnt/ps5-bt-sync.json" "$bt/export"
+        umount "$mnt"
+        [ ! -s "$bt/export" ] || return 0
+    done
+    return 1
+}
+
+stop() {
+    rm -f "$bt/ready" "$bt/audio" # the menu tells the user to press PS while "ready" exists
+    for p in vdsd bluetoothd dbus-daemon; do
+        pid=$(cat "$bt/$p.pid" 2>/dev/null) || continue
+        kill "$pid" 2>/dev/null; n=0
+        while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 30 ]; do sleep .1; n=$((n + 1)); done
+        kill -9 "$pid" 2>/dev/null; rm -f "$bt/$p.pid"
+    done
+    [ ! -d /sys/module/vds_hcd ] || rmmod vds_hcd 2>/dev/null || say 'vds_hcd is still in use'
+    for m in usr dev proc sys; do umount "$root/$m" 2>/dev/null; done
+}
+
+# The private root, its bus and bluetoothd with the options given.
+serve() {
+    adapter=$(cat "$bt/adapter")
+    stop
+    mkdir -p "$root/usr" "$root/dev" "$root/proc" "$root/sys" "$root/tmp" "$root/run/dbus" "$root/etc" "$root/var/lib"
+    rm -rf "$root/var/lib/bluetooth"; cp -R "$bt/bonds" "$root/var/lib/bluetooth"
+    printf '[General]\nDiscoverable=false\nPairable=false\n' > "$root/var/lib/bluetooth/$adapter/settings"
+    for l in bin sbin lib lib64; do [ -h "$root/$l" ] || ln -s "usr/$l" "$root/$l"; done
+    cp -R "$pack/etc/." "$root/etc/"
+    mount --bind "$pack/usr" "$root/usr"
+    for m in dev proc sys; do mount --bind "/$m" "$root/$m"; done
+    modprobe hidp 2>/dev/null; modprobe hid_playstation 2>/dev/null
+    rm -f "$root/run/dbus/"*
+    chroot "$root" /usr/bin/dbus-daemon --config-file=/etc/hypervenom-bus.conf --nofork --nopidfile </dev/null >"$bt/dbus.log" 2>&1 &
+    echo $! > "$bt/dbus-daemon.pid"
+    n=0; while [ ! -S "$root/run/dbus/bus" ] && [ "$n" -lt 50 ]; do sleep .1; n=$((n + 1)); done
+    # No -d: its messages would have the addresses of the gamepads.
+    DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/bus chroot "$root" /usr/libexec/bluetooth/bluetoothd -n "$@" </dev/null >"$bt/daemon.log" 2>&1 &
+    echo $! > "$bt/bluetoothd.pid"
+    sleep 2
+    kill -0 "$(cat "$bt/bluetoothd.pid")" 2>/dev/null && return
+    say "it did not start: $(tail -n 2 "$bt/daemon.log" "$bt/dbus.log" | tr '\n' ' ')"; stop; return 1
+}
+
+case $1 in
+fetch) mkdir -p "$bt"; find_export ;;
+start)
+    mkdir -p "$bt"; echo $$ > "$bt/start.pid"
+    [ -d "$pack/usr" ] || { say 'not in this image'; exit 0; }
+    modprobe btusb 2>/dev/null; n=0
+    until index=$(internal); do
+        n=$((n + 1)); [ "$n" -lt 20 ] || { say 'the adapter of the console is not there'; exit 0; }
+        sleep 1
+    done
+    if [ ! -d "$bt/bonds" ]; then
+        [ -s "$bt/export" ] || find_export || { say 'the loader left no pairings'; exit 0; }
+        n=0 # the address is known when the driver has finished
+        until adapter=$("$HV/hvui" --bluetooth-address "$index"); do
+            n=$((n + 1)); [ "$n" -lt 20 ] || { say 'the adapter gives no address'; exit 0; }
+            sleep 1
+        done
+        bonds "$bt/bonds" "$adapter" < "$bt/export" || say 'the pairings have an unknown format'
+        rm -f "$bt/export"
+        echo "$adapter" > "$bt/adapter"
+    fi
+    adapter=$(cat "$bt/adapter")
+    count=$(ls "$bt/bonds/$adapter" 2>/dev/null | grep -c :)
+    [ "$count" -gt 0 ] || { say 'no DualSense is paired with this console'; exit 0; }
+    serve && : > "$bt/ready" && say "ready, $count DualSense paired with this console" ;;
+audio)
+    # Only with the pairings of "start": without them the system gets the adapter, as before.
+    p=$(cat "$bt/start.pid" 2>/dev/null) && grep -q bluetooth "/proc/$p/cmdline" 2>/dev/null && kill "$p"
+    [ -f "$pack/vds_hcd.ko" ] && [ -s "$bt/adapter" ] || exit 1
+    adapter=$(cat "$bt/adapter")
+    ls "$bt/bonds/$adapter" 2>/dev/null | grep -q : || exit 1
+    serve --noplugin=input || exit 1 # vdsd takes the place of that plugin
+    modprobe snd_usb_audio 2>/dev/null
+    insmod "$pack/vds_hcd.ko" max_port=1 || { say 'the module of the headphone jack does not load'; stop; exit 1; }
+    reserve=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^hypervenom\.pad-audio-reserve=//p' | tail -n 1)
+    # Its messages have the addresses of the gamepads: they stay in RAM.
+    DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/bus VDS_AUDIO_RESERVE=${HV_AUDIO_RESERVE:-${reserve:-3}} \
+        chroot "$root" /usr/libexec/vdsd --db-path /run/vds.db --log /run/vds.log --socket /run/vdsd.sock </dev/null >"$bt/vds.out" 2>&1 &
+    echo $! > "$bt/vdsd.pid"
+    n=0; while [ ! -S "$root/run/vdsd.sock" ] && [ "$n" -lt 50 ]; do sleep .1; n=$((n + 1)); done
+    ok=
+    for d in "$bt/bonds/$adapter"/*:*; do
+        chroot "$root" /usr/libexec/vdsctl attach "${d##*/}" </dev/null >>"$bt/vds.out" 2>&1 && ok=1
+    done
+    [ -n "$ok" ] && kill -0 "$(cat "$bt/vdsd.pid")" 2>/dev/null || { say 'the headphone jack did not start'; stop; exit 1; }
+    : > "$bt/audio"; say 'the gamepads stay with HyperVenom, with their headphone jack' ;;
+stop)
+    p=$(cat "$bt/start.pid" 2>/dev/null) && grep -q bluetooth "/proc/$p/cmdline" 2>/dev/null && kill "$p"
+    umount "$bt/mnt" 2>/dev/null
+    stop ;;
+lend)
+    adapter=$(cat "$bt/adapter" 2>/dev/null) && [ -d "$2/var/lib/bluetooth" ] || exit 0
+    own=$2/var/lib/bluetooth/$adapter
+    mkdir -p "$own/cache"
+    for d in "$bt/bonds/$adapter"/*:*; do
+        [ -d "$d" ] || continue
+        peer=${d##*/}
+        # Over its own one, which may have an older key. Only while this system runs.
+        mkdir -p "$own/$peer" && mount --bind "$d" "$own/$peer"
+        [ -s "$own/cache/$peer" ] || { : > "$own/cache/$peer"; mount --bind "$bt/bonds/$adapter/cache/$peer" "$own/cache/$peer"; }
+    done ;;
+return)
+    adapter=$(cat "$bt/adapter" 2>/dev/null) || exit 0
+    own=$2/var/lib/bluetooth/$adapter
+    for d in "$bt/bonds/$adapter"/*:*; do
+        peer=${d##*/}
+        [ -s "$own/cache/$peer" ] || rm -f "$own/cache/$peer"
+        rmdir "$own/$peer" 2>/dev/null
+    done
+    rmdir "$own/cache" "$own" 2>/dev/null ;;
+bonds) bonds "$2" "$3" ;; # for the tests
+esac
+exit 0

@@ -1,0 +1,11 @@
+#!/bin/sh
+# uas-off VENDOR:PRODUCT: from now on, talk to this USB drive in the simple way.
+# Many adapters fail in the fast one (UAS): they freeze or disconnect. It is
+# slower, and it counts the next time that the drive is connected.
+HV=/hypervenom
+file=${HV_SYS:-/sys}/module/usb_storage/parameters/quirks
+case $1 in *[!0-9a-f:]*|'') exit 1 ;; ????:????) ;; *) exit 1 ;; esac
+[ -w "$file" ] || exit 1
+read -r now < "$file"
+case ",$now," in *",$1:"*) exit 0 ;; esac
+echo "${now:+$now,}$1:u" > "$file" && "$HV/log" "usb: $1 without UAS from now on"

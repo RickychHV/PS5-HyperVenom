@@ -1,0 +1,65 @@
+#!/bin/sh
+# reload: after a system is closed, start HyperVenom again with a new kernel, so
+# that every system finds a clean host. Nothing has to be cleaned up: processes,
+# drivers, settings and memory of the last one go away with the old kernel.
+#
+# The kernel travels in the image, and the option retain_initrd makes the old one
+# keep the image in RAM: no drive is needed. Returns only if it cannot be done;
+# then the menu opens on the same kernel, as before.
+# reload --restore: on the new kernel, brings back the few choices of the user.
+HV=/hypervenom state=/run/hypervenom image=/sys/firmware/initrd
+option() { tr ' ' '\n' < /proc/cmdline | sed -n "s/^hypervenom\.$1=//p" | tail -n 1; }
+if [ "$1" = --restore ]; then
+    n=$(option reload)
+    [ -n "$n" ] || exit 0
+    "$HV/log" "new kernel, number $n since HyperVenom started"
+    option message | tr . = | base32 -d > "$state/message" 2>/dev/null
+    [ -s "$state/message" ] || rm -f "$state/message"
+    [ "$(option tz-chosen)" != 1 ] || cp "$state/timezone" "$state/timezone-chosen"
+    exit 0
+fi
+
+[ -e "$state/used" ] || exit 0 # no system has run on this kernel: it is still clean
+# hypervenom.keep-kernel=1: no jump, the host is tidied up instead.
+[ "$(option keep-kernel)" != 1 ] || { rm -f "$state/used"; sh "$HV/keep"; exit 0; }
+fail() { "$HV/log" "reload: $1: the menu goes on with the same kernel"; "$HV/kexec" -u 2>/dev/null; rm -f "$state/used"; exit 1; }
+# The guard of the temperature stops for some seconds with the jump (the fan goes on
+# by itself). So never with a warm console, nor without knowing its temperature.
+degrees=; read -r degrees 2>/dev/null < "$state/temperature"
+case $degrees in ''|0|*[!0-9]*) fail 'the temperature is not known' ;; esac
+[ "$degrees" -lt 80 ] && [ ! -e "$state/overheat" ] || fail "too hot ($degrees C)"
+for h in "${HV_HWMON:-/sys/class/hwmon}"/*; do # a system may have left it on manual
+    [ "$(cat "$h/name" 2>/dev/null)" != ps5_fan ] || [ "$(cat "$h/pwm1_enable")" = 2 ] || echo 2 > "$h/pwm1_enable" || fail 'the fan is not automatic'
+done
+[ -s "$HV/vmlinuz" ] && [ -s "$image" ] || fail 'the kernel or the image is not in RAM'
+. "$HV/lang"
+clear
+echo; echo "   $(t 'Preparing a new kernel for the next system. The screen goes black for some seconds.' \
+    'Preparando un kernel nuevo para el siguiente sistema. La pantalla se queda negra unos segundos.' \
+    "Préparation d'un nouveau noyau pour le prochain système. L'écran reste noir quelques secondes." \
+    'Ein neuer Kernel für das nächste System wird vorbereitet. Der Bildschirm wird einige Sekunden schwarz.')"
+
+# The same options, without those of the first start, and with the choices made since.
+n=$(option reload)
+options=$(tr -s ' \n' '\n\n' < /proc/cmdline | grep -vE '^(hypervenom\.(autostart|autostart-uuid|time|tz|tz-chosen|lang|verbose|message|reload)=|usb-storage\.quirks=)' | tr '\n' ' ')
+options="${options}hypervenom.reload=$((${n:-0} + 1)) hypervenom.verbose=0 hypervenom.lang=$lang hypervenom.time=$(date +%s)"
+[ ! -s "$state/timezone" ] || options="$options hypervenom.tz=$(cat "$state/timezone")"
+[ ! -s "$state/timezone-chosen" ] || options="$options hypervenom.tz-chosen=1"
+# The system asked to restart: the menu opens it by itself. A touch stops that.
+uuid=; read -r uuid 2>/dev/null < "$state/restart"
+case $uuid in ''|*[!A-Za-z0-9-]*) ;; *) options="$options hypervenom.autostart=5 hypervenom.autostart-uuid=$uuid" ;; esac
+quirks=$(cat /sys/module/usb_storage/parameters/quirks 2>/dev/null)
+[ -z "$quirks" ] || options="$options usb-storage.quirks=$quirks"
+[ ! -s "$state/message" ] || options="$options hypervenom.message=$(tr "\n" " " < "$state/message" | cut -b1-400 | base32 | tr -d '\n' | tr = .)"
+[ "${#options}" -lt 2000 ] || options=${options%% hypervenom.message=*}
+
+"$HV/kexec" -l "$HV/vmlinuz" --initrd="$image" --command-line="$options" 2>>"$state/log" || fail 'the new kernel could not be loaded'
+# See wifi-test: never jump with that card still writing to the memory.
+[ ! -d /sys/module/moal ] || timeout 20 rmmod moal || fail 'the internal Wi-Fi does not stop'
+"$HV/log" "reload: jumping to a new kernel"
+"$HV/log" --save-usb
+# The drives are closed already. Not "sync": it waits for ever for a lost drive.
+echo s > /proc/sysrq-trigger; echo u > /proc/sysrq-trigger
+sleep 1
+"$HV/kexec" -e
+fail 'the jump failed'

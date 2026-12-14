@@ -1,0 +1,52 @@
+#!/bin/sh
+# Jumps to the PS5-HyperVenom manager, which runs only in RAM, with kexec. Just
+# for this time: the boot is not changed, and a restart brings everything back.
+#   --load-only   check and load everything, but do not jump
+set -e
+R=${HV_ROOT:-} # only for the tests
+D=$R/usr/local/lib/hypervenom
+I=$D/hypervenom.img
+locale=${LC_ALL:-${LC_MESSAGES:-${LANG:-$(sed -n 's/^LANG=//p' "$R/etc/default/locale" 2>/dev/null)}}}
+case $locale in en_*|fr_*|de_*) language=${locale%%_*} ;; *) language=es ;; esac
+die() { if [ "$language" = es ]; then echo "$2"; else echo "$1"; fi >&2; exit 1; }
+[ "$(id -u)" = 0 ] || die "Run it with sudo" "Usa: sudo ps5-hypervenom"
+[ ! -e "$R/run/hypervenom-cartridge" ] || die "Already running on HyperVenom" "Ya corre sobre HyperVenom"
+# The kernel that the image was built for: install.sh writes it down.
+version=$(cat "$D/kernel-version" 2>/dev/null || echo 7.3.3)
+K=$R/boot/vmlinuz-$version
+[ -f "$K" ] && [ -f "$I" ] || die "HyperVenom files are missing ($K, $I)" "Faltan archivos de HyperVenom ($K, $I)"
+(cd "$D" && sha256sum --quiet -c SHA256SUMS) || die "The image is damaged" "La imagen está dañada"
+# Same version, but another build: its drivers would not load.
+[ ! -f "$D/kernel.sha256" ] || [ "$(cat "$D/kernel.sha256")" = "$(sha256sum < "$K" | cut -d' ' -f1)" ] ||
+    die "The kernel $version has changed: build and install the image again" "El kernel $version cambió: construye e instala la imagen otra vez"
+# The options that this console starts with: those of the loader, or the current ones.
+base=
+for f in "$R/boot/efi/cmdline.txt" "$R/boot/cmdline.txt"; do
+    [ -n "$base" ] || [ ! -s "$f" ] || base=$(tr '\r\n' '  ' < "$f")
+done
+[ -n "$base" ] || base=$(tr -s ' \n' '\n\n' < "$R/proc/cmdline" |
+    grep -vE '^(hypervenom\.|BOOT_IMAGE=|initrd=|kho=|retain_initrd$|usbcore\.autosuspend=|ps5_rtc\.write=)' | tr '\n' ' ')
+case $base in *root=*) ;; *) die "No boot options found (cmdline.txt)" "No encuentro las opciones de arranque (cmdline.txt)" ;; esac
+# The manager has no clock of its own. It also shows the time of this place.
+tz=$(readlink "$R/etc/localtime" | sed -n 's,.*/zoneinfo/,,p')
+case $tz in *[!A-Za-z0-9/_+-]*) tz= ;; esac
+# The menu comes back to this system by itself, unless the user touches something.
+# To change the seconds, or 0 for never: echo 0 | sudo tee /etc/hypervenom-autostart
+auto=15
+[ ! -r "$R/etc/hypervenom-autostart" ] || read -r auto < "$R/etc/hypervenom-autostart" || true
+case $auto in ''|*[!0-9]*|????*) auto=15 ;; esac
+uuid=$(findmnt -no UUID / || true)
+case $uuid in ''|*[!A-Za-z0-9-]*) auto=0 uuid= ;; esac
+# The log goes to /var/log/hypervenom of this system. Only ext4 can be written.
+log=
+[ -z "$uuid" ] || [ "$(findmnt -no FSTYPE /)" != ext4 ] || log="hypervenom.log=UUID=$uuid "
+options="hypervenom.autostart=$auto ${uuid:+hypervenom.autostart-uuid=$uuid }hypervenom.time=$(date +%s) ${tz:+hypervenom.tz=$tz }ps5_rtc.write=0 ${log}hypervenom.lang=$language"
+# kho=off: gives back about 1.4 GB that the GPU cannot use otherwise (patches #91).
+# usbcore.autosuspend=-1: USB drives that go to sleep may not wake up.
+# retain_initrd: the image stays in RAM, to start a new kernel after each system.
+options="$options kho=off usbcore.autosuspend=-1 retain_initrd"
+kexec -l "$K" --initrd="$I" --command-line="$base $options"
+case $1 in --load-only|--solo-cargar) echo "OK"; exit 0 ;; esac
+install -d -m 700 "$R/var/log/hypervenom"
+echo "$(date -Is) salto desde $(uname -r)" >> "$R/var/log/hypervenom/saltos.log"
+systemctl kexec

@@ -1,0 +1,39 @@
+# Built images and kernels: never commit binaries
+*.img
+*.cpio
+*.cpio.*
+bzImage*
+vmlinuz*
+*.ko
+*.ko.*
+*.elf
+*.bin
+!/ui/assets.bin
+*.deb
+
+# Build output
+/build/
+/dist/
+
+# Logs may contain serial numbers and MAC addresses
+*.log
+*-report.txt
+
+# Editors
+*~
+*.swp
+.vscode/
+.idea/
+
+# Notes and recipes of one console: disks, serial numbers, backups. Not for sharing
+/docs/AVANCE.md
+/docs/BITACORA.md
+/docs/PRUEBAS.md
+/docs/PENDIENTES.md
+/docs/TARJETA-HYPERVENOM.md
+/docs/INVESTIGACION-FOROS.md
+/docs/ubuntu26/
+/docs/bazzite-ps5/
+/docs/debian13/
+/docs/ubuntu24-server/
+__pycache__/

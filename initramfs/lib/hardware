@@ -1,0 +1,37 @@
+#!/bin/sh
+# Makes every PS5 driver and firmware file available from RAM.
+#
+# They travel in a squashfs, which stays compressed in memory. The kernel looks
+# for modules and firmware in the RAM root even when a guest asks for them, so
+# no distro needs PS5 files. Runs in the background once the menu can be drawn.
+HV=/hypervenom state=/run/hypervenom hw=/run/hypervenom/hw
+kver=$(uname -r) pack=$HV/ps5.squashfs
+done_() { : > "$state/hardware-done"; exit "$1"; }
+
+[ ! -e "$state/hardware-ready" ] || exit 0
+if [ -f "$pack" ]; then
+    mkdir -p "$hw" "/usr/lib/modules/$kver" /usr/lib/firmware
+    loop=$(losetup -f) && losetup "$loop" "$pack" && mount -t squashfs -o ro "$loop" "$hw" ||
+        { "$HV/log" "hardware: cannot open the driver pack"; done_ 1; }
+    echo "$loop" > "$state/hardware-loop"
+    if [ -d "$hw/modules/$kver" ]; then
+        mount --bind "$hw/modules/$kver" "/usr/lib/modules/$kver" || done_ 1
+        for f in "$hw"/firmware/*; do
+            [ -e "/usr/lib/firmware/${f##*/}" ] || ln -s "$f" /usr/lib/firmware/
+        done
+        : > "$state/hardware-ready"
+        udevadm control --reload 2>/dev/null
+        # Offer the new drivers to the devices that are already there.
+        udevadm trigger --action=add --subsystem-match=pci --subsystem-match=usb --subsystem-match=hid
+        udevadm settle --timeout=20
+    else
+        "$HV/log" "hardware: the driver pack is not for kernel $kver"
+    fi
+fi
+# The stock image may hold back gamepads that slow the boot down: let them in now.
+for d in /sys/bus/usb/devices/*; do
+    [ "$(cat "$d/authorized" 2>/dev/null)" = 0 ] && echo 1 > "$d/authorized"
+done
+"$HV/log" "hardware: ready, $(wc -l < /proc/modules) modules loaded"
+"$HV/log" --save-usb
+done_ 0

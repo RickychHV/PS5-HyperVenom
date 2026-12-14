@@ -1,0 +1,75 @@
+#!/bin/sh
+# Shows the menu and does what the user chose. If it exits, PID 1 starts it again.
+# Both menus, graphical (hvui) and text (textmenu), leave one line in "action".
+# The graphical one ejects and looks for drives by itself, without closing (see task).
+HV=/hypervenom state=/run/hypervenom
+: > "$state/started"
+rm -f "$state/verbose"
+. "$HV/lang"
+say() { echo; echo "   $(t "$@")"; }
+pause() { printf '\n   %s' "$(t 'Press Enter to go back.' 'Pulsa Enter para volver.' 'Appuie sur Entrée pour revenir.' 'Drücke Enter, um zurückzukehren.')"; read -r _; }
+"$HV/log" "menu started"
+"$HV/log" --save-usb & # after each system too, even if its drive was lost
+"$HV/hvui" --reset-console
+
+# option NAME: a value of the kernel command line.
+option() { tr ' ' '\n' < /proc/cmdline | sed -n "s/^hypervenom\.$1=//p" | tail -n 1; }
+# Only in the first menu after a boot, or a system that fails would start for ever.
+auto=$(option autostart) uuid=$(option autostart-uuid)
+case $auto in ''|*[!0-9]*|????*) auto=0 ;; esac
+[ ! -e "$state/menu-shown" ] || auto=0
+failures=0 trial=
+grep -qw 'hypervenom.ui=text' /proc/cmdline && failures=2
+while :; do
+    rm -f "$state/action"
+    "$HV/light" idle
+    . "$HV/lang"
+    if [ "$failures" -lt 2 ]; then
+        set -- --language "$lang"
+        [ -x /init.stock ] && set -- "$@" --stock
+        [ "$auto" = 0 ] || [ -z "$uuid" ] || set -- "$@" --autostart "$auto" --autostart-uuid "$uuid"
+        [ -z "$trial" ] || set -- "$@" --trial "$trial"
+        auto=0 trial=; : > "$state/menu-shown"
+        "$HV/hvui" "$@" 2>>"$state/log"; rc=$?
+        if [ ! -s "$state/action" ]; then
+            "$HV/log" "graphical menu failed with status $rc"
+            failures=$((failures + 1)); sleep 1
+            continue
+        fi
+        failures=0
+    else
+        sh "$HV/textmenu"
+        [ -s "$state/action" ] || { sleep 1; continue; }
+    fi
+    read -r what dev < "$state/action"
+    "$HV/log" "choice: $what $dev"
+    clear
+    case $what in shell) "$HV/light" menu ;; *) "$HV/light" busy ;; esac
+    case $what in
+        cartridge) echo "$dev" > "$state/cartridge"; exit 0 ;;
+        ownkernel) sh "$HV/ownkernel" "$dev"; "$HV/light" problem ;; # it only comes back if it failed
+        stock) [ -x /init.stock ] && { : > "$state/boot-stock"; exit 0; } ;;
+        eject) say 'Stopping the drive...' 'Deteniendo el disco...' 'Arrêt du disque...' 'Laufwerk wird gestoppt...'; sh "$HV/task" eject "$dev" ;;
+        detect) say 'Looking for USB drives, up to 20 seconds...' 'Buscando discos USB, hasta 20 segundos...' 'Recherche de disques USB, 20 secondes maximum...' 'USB-Laufwerke werden gesucht, höchstens 20 Sekunden...'; sh "$HV/task" detect ;;
+        screen)
+            # A new mode may be black: it must be accepted in the menu, or it goes back.
+            if [ "$dev" = keep ]; then :
+            elif [ "$dev" = undo ] || [ -e "$state/safe-screen" ]; then sh "$HV/screen" off
+            elif sh "$HV/screen" on; then trial=20; fi ;;
+        shell) say 'Type exit to return.  diag checks the drives, dmesg shows the kernel messages.' \
+        'Escribe exit para volver.  diag revisa los discos, dmesg muestra los mensajes del kernel.' \
+        'Tape exit pour revenir.  diag vérifie les disques, dmesg affiche les messages du noyau.' \
+        'Mit exit geht es zurück.  diag prüft die Laufwerke, dmesg zeigt die Kernel-Meldungen.'; echo; sh ;;
+        reboot|poweroff)
+            say 'One moment...' 'Un momento...' 'Un instant...' 'Einen Moment...'
+            # After losing a drive, the kernel may wait for it for ever. Do not let
+            # that hang the console: insist after a minute.
+            [ ! -e "$state/drive-lost" ] || ( sleep 60
+                case $what in poweroff) echo o > /proc/sysrq-trigger; sleep 15 ;; esac
+                echo b > /proc/sysrq-trigger ) &
+            "$HV/log" --save
+            # Leave every filesystem clean: write it all and close it for writing.
+            sync; echo u > /proc/sysrq-trigger; sync
+            "$HV/hvui" "--$what"; pause ;;
+    esac
+done

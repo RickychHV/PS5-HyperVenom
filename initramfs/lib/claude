@@ -1,0 +1,93 @@
+#!/bin/sh
+# "claude" in the terminal of the menu: run Claude Code from RAM, if the drive has it. The disk is mounted read-only just long
+# enough to copy what is needed; the second run does not need it at all.
+HV=/hypervenom
+root=/run/claude-root state=/run/hypervenom mnt=/run/hypervenom/src
+. "$HV/lang"
+say() { echo "   $(t "$@")"; }
+fail() { "$HV/log" "claude: $1"; say "$@"; exit 1; }
+mkdir -p "$mnt"
+
+# Load the drivers of network cards that the initramfs does not know about.
+load_net() {
+    for d in /sys/bus/pci/devices/*; do
+        case $(cat "$d/class") in 0x02*) ;; *) continue ;; esac
+        [ -e "$d/driver" ] || modprobe -d "$mnt" "$(cat "$d/modalias")"
+    done
+}
+
+# Without a working clock, TLS rejects every certificate.
+fix_clock() {
+    last=$(stat -c %Y "$mnt/var/lib/systemd/timesync/clock" 2>/dev/null) || return 0
+    [ "$last" -le "$(date +%s)" ] || date -s "@$last" >/dev/null
+}
+
+if [ ! -e "$state/claude-ready" ]; then
+    say 'Looking for Claude on the disks...' 'Buscando Claude en los discos...' 'Recherche de Claude sur les disques...' 'Suche Claude auf den Laufwerken...'
+    rm -rf "$root"
+    for dev in $(blkid -t TYPE=ext4 -o device); do
+        mount -t ext4 -o ro,noload "$dev" "$mnt" || continue
+        if home=$(sh "$HV/claude-stage" "$mnt" "$root" 2>>"$state/log"); then
+            load_net; fix_clock
+            echo "$home" > "$state/claude-home"
+            blkid -s UUID -o value "$dev" > "$state/claude-uuid"
+            : > "$state/claude-ready"
+        else
+            rm -rf "$root"
+        fi
+        umount "$mnt"
+        [ -e "$state/claude-ready" ] && break
+    done
+    [ -e "$state/claude-ready" ] || fail 'Claude was not found.' 'No encontré Claude en ningún disco.' 'Claude est introuvable.' 'Claude wurde nicht gefunden.'
+    mount --bind /dev "$root/dev"; mount --bind /dev/pts "$root/dev/pts"
+    mount -t proc proc "$root/proc"; mount -t sysfs sysfs "$root/sys"
+fi
+home=$(cat "$state/claude-home")
+
+if [ ! -s "$root/etc/resolv.conf" ] || [ -e /claude-network-down ]; then
+    say 'Connecting to the network (Ethernet cable)...' \
+        'Conectando a la red (cable Ethernet)...' \
+        'Connexion au réseau (câble Ethernet)...' \
+        'Verbinde mit dem Netzwerk (Ethernet-Kabel)...'
+    rm -f /claude-network-down /run/net-*.conf
+    dhcpcd -4 -L -t 30 >>"$state/log" 2>&1 || fail 'No network. Check the cable.' 'Sin red. Revisa el cable.' 'Pas de réseau. Vérifie le câble.' 'Kein Netzwerk. Prüfe das Kabel.'
+    for c in /run/net-*.conf; do
+        [ -r "$c" ] || continue
+        # Runs in a subshell: the file only sets IPV4* variables.
+        ( . "$c"; for n in "$IPV4DNS0" "$IPV4DNS1"; do
+            case $n in ''|0.0.0.0) ;; *) echo "nameserver $n" ;; esac
+        done )
+    done > "$root/etc/resolv.conf"
+    [ -s "$root/etc/resolv.conf" ] || fail 'The network gave no DNS server.' 'La red no dio servidor DNS.' "Le réseau n'a donné aucun serveur DNS." 'Das Netzwerk lieferte keinen DNS-Server.'
+fi
+
+mkdir -p "$root/hypervenom"; cp "$HV"/* "$root/hypervenom/"; cp "$state/log" "$root/hypervenom/events.log"
+note="You are running inside the PS5-HyperVenom RAM manager, as root, in a small chroot in RAM. \
+There is no systemd here. The manager's scripts are in /hypervenom and its event log is /hypervenom/events.log. No disk is mounted; \
+files outside the Claude history are lost at power off. Ask the user before mounting a disk \
+for writing. Never write to the EFI boot partition without explicit approval."
+slug=$(echo "$home" | tr '/.' '--')
+set -- --append-system-prompt "$note"
+ls "$root$home/.claude/projects/$slug"/*.jsonl >/dev/null 2>&1 && set -- --continue "$@"
+chroot "$root" env -i HOME="$home" USER=root TERM=linux LANG=C.UTF-8 SHELL=/bin/bash \
+    PATH=/usr/local/bin:/usr/bin DISABLE_AUTOUPDATER=1 \
+    bash -c 'cd "$HOME" && exec claude "$@"' _ "$@"
+
+echo
+say 'Save this conversation and sign-in to the disk? (y/n)' \
+        '¿Guardar esta conversación y la sesión en el disco? (s/n)' \
+        'Enregistrer cette conversation et la session sur le disque ? (o/n)' \
+        'Dieses Gespräch und die Anmeldung auf dem Laufwerk speichern? (j/n)'
+yes_ || exit 0
+dev=$(blkid -U "$(cat "$state/claude-uuid")") || fail 'The disk is not connected.' 'El disco no está conectado.' "Le disque n'est pas branché." 'Das Laufwerk ist nicht angeschlossen.'
+mount -t ext4 "$dev" "$root/mnt" || fail 'Could not mount the disk.' 'No pude montar el disco.' 'Impossible de monter le disque.' 'Das Laufwerk konnte nicht eingehängt werden.'
+# shellcheck disable=SC2016
+chroot "$root" bash -c '
+    set -e
+    own=$(stat -c %u:%g "/mnt$1")
+    for f in .credentials.json history.jsonl projects; do
+        [ -e "$1/.claude/$f" ] || continue
+        cp -Rpu "$1/.claude/$f" "/mnt$1/.claude/"
+        chown -R "$own" "/mnt$1/.claude/$f"
+    done' _ "$home" && say 'Saved.' 'Guardado.' 'Enregistré.' 'Gespeichert.' || say 'Saving failed.' 'No se pudo guardar.' "L'enregistrement a échoué." 'Speichern fehlgeschlagen.'
+sync; umount "$root/mnt"

@@ -1,0 +1,16 @@
+# Sourced by the other scripts. t ENGLISH SPANISH FRENCH GERMAN prints one.
+# Spanish is the default, then the kernel command line (hypervenom.lang=en),
+# then the choice made in the menu.
+lang=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^hypervenom\.lang=//p' | tail -n 1)
+[ ! -s /run/hypervenom/language ] || read -r lang < /run/hypervenom/language
+case $lang in en|fr|de) ;; *) lang=es ;; esac
+t() {
+    case $lang in
+        en) printf '%s' "$1" ;;
+        fr) printf '%s' "$3" ;;
+        de) printf '%s' "$4" ;;
+        *)  printf '%s' "$2" ;;
+    esac
+}
+# Reads a yes or no in any of the languages.
+yes_() { read -r answer; case $answer in y|Y|s|S|o|O|j|J) ;; *) return 1 ;; esac; }

@@ -1,0 +1,50 @@
+#!/bin/sh
+# wifi-test: turns on the internal Wi-Fi, on the kernel that the loader started. Only with
+# hypervenom.wifi-test=1, and only before any jump: after one the chip does not answer.
+# The network card stays, and the system that is opened can use it.
+# wifi-test --renew: at each change of system (keep), takes the driver away and loads it
+# again, so that the next system gets the chip as if just turned on. Its firmware can hang
+# ("cmd 0x10d timeout is not recoverable", 2026-12-14) and then no system saw any network
+# until the PS5 was powered off; tried by hand on the real PS5, this brings it back.
+HV=/hypervenom state=/run/hypervenom busy=/run/hypervenom/wifi-renewing # cartridge waits while it exists
+[ "$1" != --renew ] || trap 'rm -f "$busy"' EXIT
+grep -qw 'hypervenom.wifi-test=1' /proc/cmdline || exit 0
+! grep -q 'hypervenom\.reload=' /proc/cmdline || exit 0
+if [ "$1" = --renew ]; then
+    [ -d /sys/module/moal ] || exit 0 # never loaded: nothing to renew
+    "$HV/log" "wifi-test: renewing the card for the next system"
+    # keep already took the card down, so nothing holds the driver. A hung driver may
+    # never let go: rmmod then waits forever, so it is waited for only 20 s.
+    ( rmmod moal && rmmod mlan ) >/dev/null 2>&1 & pid=$! n=0
+    while [ "$n" -lt 20 ] && kill -0 "$pid" 2>/dev/null; do sleep 1; n=$((n + 1)); done
+    if [ -d /sys/module/moal ]; then
+        "$HV/log" "wifi-test: the driver does not let go, the internal Wi-Fi comes back only after powering off the PS5"
+        "$HV/light" problem
+        exit 0
+    fi
+    sleep 3
+else
+    "$HV/log" "wifi-test: started"
+fi
+# setup exports "-qb" for the scripts of Ubuntu. With it modprobe obeys the block of this
+# driver (modprobe.d) even when asked by name, and says nothing: 3.9 never loaded it.
+unset MODPROBE_OPTIONS
+load() {
+    modprobe cfg80211 && modprobe --ignore-install mlan &&
+    modprobe --ignore-install moal fw_name=nxp/pcieuartiw620_combo_v1.bin pcie_int_mode=1 drv_mode=1 cfg80211_wext=4 \
+        sta_name=mlan ext_scan=1 auto_fw_reload=0 wifi_reset_config=0 sched_scan=0 ps_mode=2 auto_ds=2 amsdu_disable=1
+}
+card() { for n in /sys/class/net/*; do case $(readlink -f "$n/device/driver") in */wlan_pcie) echo "${n##*/}" ;; esac; done; }
+for try in 1 2; do
+    error=$(load 2>&1 | tail -n 2 | tr '\n' ' ')
+    found='' n=0
+    while [ "$n" -lt 10 ]; do found=$(card); [ -z "$found" ] || break; sleep 1; n=$((n + 1)); done
+    [ -z "$found" ] || { "$HV/log" "wifi-test: IT WORKS, card $found, try $try"; break; }
+    [ -d /sys/module/moal ] && loaded=loaded || loaded='NOT loaded'
+    "$HV/log" "wifi-test: no card, try $try, driver $loaded. $error$(dmesg | grep -E 'Firmware status|wlan' | tail -n 2 | tr '\n' ' ')"
+    # A chip that does not answer at all will not do it later either.
+    ! dmesg | grep -q 'Firmware status 0xffffffff' || break
+    [ "$try" = 2 ] || { rmmod moal; rmmod mlan; sleep 3; } 2>/dev/null
+done
+# With a system open its drive is in use: cartridge saves the log when it is closed.
+[ -e "$state/used" ] || "$HV/log" --save

@@ -1,0 +1,9 @@
+[Unit]
+Description=Tell the HyperVenom manager that this system is running
+After=multi-user.target graphical.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c ': > /run/hypervenom-running'
+ExecStop=/bin/sh -c 'rm -f /run/hypervenom-running'

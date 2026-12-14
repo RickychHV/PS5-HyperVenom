@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Back to HyperVenom
+Name[es]=Volver a HyperVenom
+Name[fr]=Retour à HyperVenom
+Name[de]=Zurück zu HyperVenom
+Comment=Close this system and return to the HyperVenom menu
+Comment[es]=Cierra este sistema y vuelve al menú de HyperVenom
+Comment[fr]=Ferme ce système et revient au menu HyperVenom
+Comment[de]=Beendet dieses System und kehrt zum HyperVenom-Menü zurück
+Exec=hypervenom --window
+Icon=/run/hypervenom-icon.png
+Categories=System;
+Keywords=ps5;menu;eject;expulsar;apagar;

@@ -1,0 +1,8 @@
+#!/bin/sh
+# Keeps the desktop from turning the screen off when nobody touches anything: on
+# the PS5 it may not come back. Locking and switching it off by hand still work.
+case $XDG_CURRENT_DESKTOP in
+    *GNOME*|*Unity*) exec gnome-session-inhibit --inhibit idle --reason "PS5: the screen may not come back" --inhibit-only ;;
+    *KDE*) exec kde-inhibit --power --screenSaver sleep infinity ;;
+esac
+[ -z "$DISPLAY" ] || xset s off -dpms

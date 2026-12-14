@@ -1,0 +1,130 @@
+#!/bin/sh
+# Lists the Linux systems on the connected drives, one per line:
+#   state <tab> device <tab> key <tab> name <tab> detail <tab> disk <tab> kernel
+# state is "ok", "no" with the reason in the detail, "twin" for a system that has
+# the same names (labels, UUIDs) as another connected drive, so that it could mount
+# the wrong one (see twins), "sub", "subno" and "box" for systems in files (see subcart), "win" for a drive with Windows, or "disk" for any other
+# USB drive. disk is what eject takes, or "-" if it is not a USB drive. kernel is the
+# version of the PS5 kernel that the system brings, or "-" (see kernel-of).
+# Drives are only read: not even the journal of a dirty filesystem is replayed.
+# The one exception is the log, on the drive chosen for it (see log --save-on).
+HV=/hypervenom
+. "$HV/lang"
+probe=/run/hypervenom/probe
+mkdir -p "$probe"
+shown=/run/hypervenom/shown; : > "$shown"
+udevadm settle --timeout=3 2>/dev/null
+
+# DEVICE -> "sdb1  ·  64 GB  ·  USB  ·  Model", and sets $disk
+describe() {
+    part=$(readlink -f "/sys/class/block/${1##*/}")
+    disk=$part
+    [ ! -e "$part/partition" ] || disk=${part%/*}
+    { read -r sectors < "$disk/size"; } 2>/dev/null || sectors=0
+    usb=-
+    case $disk in */usb*) usb=${disk##*/} ;; esac
+    info="${1##*/}  ·  $((sectors / 1953125)) GB"
+    case $disk in */usb*) info="$info  ·  USB" ;; */nvme*) info="$info  ·  NVMe" ;; esac
+    model=$(cat "$disk/device/model" 2>/dev/null | tr -s ' \t' ' ' | sed 's/ $//')
+    [ -z "$model" ] || info="$info  ·  $model"
+}
+row() {
+    echo "$usb" >> "$shown"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$(printf '%s' "$4" | tr '\t' ' ')" "$5" "$usb" "${own:--}"
+}
+# A hibernated system still has its filesystem open: touching it would ruin it.
+hibernated() {
+    for p in "$disk"/*/partition; do
+        p=${p%/partition}
+        [ "$(blkid -c /dev/null -s TYPE -o value "/dev/${p##*/}" 2>/dev/null)" = swsuspend ] && return 0
+    done
+    return 1
+}
+
+blkid -c /dev/null -o device | sort | while read -r dev; do
+    case $dev in /dev/loop*|/dev/ram*|/dev/zram*) continue ;; esac
+    [ -b "$dev" ] || continue
+    cpu= own= type=$(blkid -c /dev/null -s TYPE -o value "$dev")
+    key=$dev-$(blkid -c /dev/null -s UUID -o value "$dev")
+    describe "$dev"
+    case $type in
+        ext4) ;;
+        vfat)
+            # Windows is recognized by its boot loader, so that a drive that only
+            # holds files is not taken for one. Installers do not have this file.
+            mount -t vfat -o ro,nosuid,nodev,noexec "$dev" "$probe" 2>/dev/null || continue
+            windows=
+            [ ! -e "$probe/EFI/Microsoft/Boot/bootmgfw.efi" ] || windows=1
+            umount "$probe"
+            [ -z "$windows" ] || row win "/dev/${disk##*/}" "$key-windows" Windows \
+                "${info#*  ·  }  ·  $(t 'Starts with PSWloader, from the PS5 system' 'Se inicia con PSWloader, desde el GameOS' 'Se lance avec PSWloader, depuis le GameOS' 'Startet mit PSWloader über das GameOS')"
+            continue ;;
+        iso9660)
+            # The partitions of an installer repeat what the whole drive says.
+            [ "$part" = "$disk" ] || [ "$(blkid -c /dev/null -s TYPE -o value "/dev/${disk##*/}")" != iso9660 ] || continue
+            row no "$dev" "$key" "$(t 'Installer USB' 'USB instalador' "Clé USB d'installation" 'Installations-USB')" \
+                "$info  ·  $(t 'Installer images cannot run yet' 'Las imágenes de instalación aún no se pueden correr' "Les images d'installation ne sont pas encore prises en charge" 'Installations-Abbilder werden noch nicht unterstützt')"
+            continue ;;
+        btrfs|xfs)
+            row no "$dev" "$key" "$(t "$type drive" "Disco $type" "Disque $type" "Laufwerk mit $type")" \
+                "$info  ·  $(t 'Only ext4 systems can run for now' 'Por ahora solo corren sistemas en ext4' "Seuls les systèmes en ext4 fonctionnent pour l'instant" 'Bisher laufen nur Systeme auf ext4')"
+            continue ;;
+        crypto_LUKS)
+            row no "$dev" "$key" "$(t 'Encrypted drive' 'Disco cifrado' 'Disque chiffré' 'Verschlüsseltes Laufwerk')" \
+                "$info  ·  $(t 'Encrypted systems cannot run yet' 'Los sistemas cifrados aún no se pueden correr' 'Les systèmes chiffrés ne sont pas encore pris en charge' 'Verschlüsselte Systeme werden noch nicht unterstützt')"
+            continue ;;
+        *) continue ;;
+    esac
+    mount -t ext4 -o ro,noload,nosuid,nodev,noexec "$dev" "$probe" 2>/dev/null || {
+        row no "$dev" "$key" "$(t 'Unreadable drive' 'Disco que no se puede leer' 'Disque illisible' 'Nicht lesbares Laufwerk')" \
+            "$info  ·  $(t 'Its filesystem may be damaged' 'Su sistema de archivos puede estar dañado' 'Son système de fichiers est peut-être endommagé' 'Das Dateisystem ist vielleicht beschädigt')"
+        continue
+    }
+    if [ -e "$probe/sbin/init" ] || [ -h "$probe/sbin/init" ]; then
+        name=$(sed -n 's/^PRETTY_NAME=//p' "$probe/usr/lib/os-release" 2>/dev/null | sed 1q | tr -d "\"'")
+        # /sbin/init is usually a link that only makes sense inside the guest.
+        cpu=
+        for f in usr/lib/systemd/systemd lib/systemd/systemd usr/sbin/init sbin/init usr/bin/init; do
+            [ -f "$probe/$f" ] && [ ! -h "$probe/$f" ] || continue
+            cpu=$("$HV/hvui" --machine "$probe/$f") && break
+        done
+        if hibernated; then
+            row no "$dev" "$key" "${name:-Linux}" \
+                "$info  ·  $(t 'Hibernated: shut it down fully on its PC first' \
+        'Está hibernado: apágalo del todo en su PC primero' \
+        "En veille prolongée : éteins-le d'abord complètement sur son PC" \
+        'Im Ruhezustand: zuerst am PC vollständig herunterfahren')"
+            umount "$probe"; continue
+        fi
+        # A clone of the drive would confuse the system, which finds its partitions by name.
+        twin=$("$HV/twins" "${disk##*/}" "$dev" "$probe/etc/fstab" 2>/dev/null | tr ' ' ',' | sed 's/,/, /g')
+        own=$(sh "$HV/kernel-of" "$probe" 2>/dev/null)
+        case $cpu in
+            x86-64|x86|'') if [ -z "$twin" ]; then row ok "$dev" "$key" "${name:-Linux}" "$info"
+                else row twin "$dev" "$key" "${name:-Linux}" \
+                    "$info  ·  $(t "Same names as the drive $twin: eject one of them" \
+        "Mismos nombres que el disco $twin: expulsa uno de los dos" \
+        "Mêmes noms que le disque $twin : éjecte l'un des deux" \
+        "Gleiche Namen wie das Laufwerk $twin: Wirf eines der beiden aus")"
+                fi ;;
+            *) row no "$dev" "$key" "${name:-Linux}" \
+                "$info  ·  $(t "Made for $cpu processors, not for the PS5" \
+        "Es para procesadores $cpu, no para la PS5" \
+        "Conçu pour les processeurs $cpu, pas pour la PS5" \
+        "Für $cpu-Prozessoren, nicht für die PS5")" ;;
+        esac
+    fi
+    # Several systems as files on one drive (see subcart).
+    [ ! -d "$probe/cartuchos" ] || sh "$HV/subcart" list "$dev" "$probe" "$info" "$usb"
+    umount "$probe"
+    # What happened when a drive was lost can be written now, if the user asked for logs.
+    [ ! -e /run/hypervenom/save-log ] || [ "$cpu" = "" ] || hibernated || "$HV/log" --save-on "$dev"
+done
+
+# USB drives with nothing to boot are listed too, so that they can be ejected.
+for d in /sys/block/sd*; do
+    [ -e "$d" ] || continue
+    describe "/dev/${d##*/}"
+    [ "$usb" != - ] && [ "$sectors" -gt 0 ] && ! grep -qx "$usb" "$shown" || continue
+    row disk "/dev/$usb" "/dev/$usb-disk" "$(t 'USB drive' 'Disco USB' 'Disque USB' 'USB-Laufwerk')" "$info  ·  $(t 'Not bootable' 'No es booteable' 'Non amorçable' 'Nicht startfähig')"
+done

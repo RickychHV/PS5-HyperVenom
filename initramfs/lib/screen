@@ -1,0 +1,79 @@
+#!/bin/sh
+# screen on|off: the "1080p" button. For screens that stay black.
+#
+# Tells the kernel that the screen only knows 1920x1080 at 60 Hz. The menu and
+# the systems started later cannot then choose a mode that the screen does not
+# show. Nothing is written to their drives: it ends with "off" or a restart.
+# The kernel option amdgpu.force_1080p does the same, but only from the start.
+HV=/hypervenom
+state=${HV_STATE:-/run/hypervenom} sys=${HV_SYS:-/sys} tick=${HV_TICK:-1}
+debug=$sys/kernel/debug
+. "$HV/lang"
+say() { "$HV/log" "screen: $1"; t "$@" > "$state/message"; }
+[ -d "$debug/dri" ] || mount -t debugfs debugfs "$debug" 2>/dev/null
+
+# again DIRECTORY: the kernel looks at the screen again. In the background: if the
+# driver is stuck, this would wait for ever.
+again() {
+    ( echo 1 > "$1/trigger_hotplug" ) 2>/dev/null &
+    job=$! n=0
+    while kill -0 "$job" 2>/dev/null && [ "$n" -lt 10 ]; do sleep "$tick"; n=$((n + 1)); done
+    sleep "$tick"
+}
+back() {
+    for d in "$debug"/dri/*/*; do
+        [ -e "$d/edid_override" ] || continue
+        # Through its card: the folder may be there twice, as dri/0 and as dri/ADDRESS.
+        case " $seen " in *" ${d##*/} "*) continue ;; esac
+        seen="$seen ${d##*/}"
+        printf reset > "$d/edid_override"
+        for c in "$sys/class/drm"/card*-"${d##*/}"; do
+            [ "$(cat "$c/status" 2>/dev/null)" != connected ] || again "$d"
+        done
+    done
+    rm -f "$state/safe-screen"
+} 2>/dev/null
+# limited CONNECTOR: it offers 1920x1080 and nothing bigger.
+limited() {
+    grep -qx 1920x1080 "$1/modes" 2>/dev/null || return 1
+    while IFS=x read -r w h; do
+        [ "$w" -le 1920 ] && [ "${h%%[!0-9]*}" -le 1080 ] || return 1
+    done < "$1/modes"
+}
+
+seen=
+if [ "$1" = off ]; then
+    back
+    say 'The screen works as always again.' 'La pantalla vuelve a funcionar como siempre.' \
+        "L'écran fonctionne de nouveau comme d'habitude." 'Der Bildschirm arbeitet wieder wie immer.'
+    exit 0
+fi
+done_=
+for c in "$sys"/class/drm/card*-*; do
+    [ "$(cat "$c/status" 2>/dev/null)" = connected ] || continue
+    name=${c##*/card} name=${name#*-}
+    for d in "$debug"/dri/*/"$name"; do
+        [ -e "$d/edid_override" ] || continue
+        cat "$HV/safe-1080p.edid" > "$d/edid_override" 2>/dev/null && again "$d"
+        break
+    done
+    # Some screens take a few seconds to answer.
+    n=0
+    until limited "$c" || [ "$n" -ge 5 ]; do sleep "$tick"; n=$((n + 1)); done
+    "$HV/log" "screen: $name offers $(sort -u "$c/modes" | tr '\n' ' ')"
+    if limited "$c"; then done_=1; else done_=; break; fi
+done
+if [ -n "$done_" ]; then
+    : > "$state/safe-screen"
+    say 'Safe screen: 1920x1080 at 60 Hz, until you turn it off or restart.' \
+        'Pantalla segura: 1920x1080 a 60 Hz, hasta que la quites o reinicies.' \
+        "Écran sûr : 1920x1080 à 60 Hz, jusqu'à ce que tu l'enlèves ou redémarres." \
+        'Sicherer Bildschirm: 1920x1080 bei 60 Hz, bis du ihn abschaltest oder neu startest.'
+else
+    back
+    say 'This screen did not accept the safe mode. Nothing was changed.' \
+        'Esta pantalla no aceptó el modo seguro. No se cambió nada.' \
+        "Cet écran n'a pas accepté le mode sûr. Rien n'a été changé." \
+        'Dieser Bildschirm nahm den sicheren Modus nicht an. Nichts wurde geändert.'
+    exit 1
+fi

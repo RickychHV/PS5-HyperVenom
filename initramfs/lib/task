@@ -1,0 +1,12 @@
+#!/bin/sh
+# task eject DISK [--own] | task detect
+# What the menu does with drives without closing: the work, with the light of the
+# PS5 in step. The result is in the message of the menu and in the exit status.
+HV=/hypervenom
+"$HV/light" busy
+case $1 in
+    eject) sh "$HV/eject" "$2" $3; rc=$?; if [ "$rc" = 0 ]; then "$HV/light" unplug; else "$HV/light" problem; fi ;;
+    detect) sh "$HV/detect"; rc=$?; "$HV/light" idle ;;
+    *) exit 2 ;;
+esac
+exit "$rc"

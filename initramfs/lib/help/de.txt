@@ -1,0 +1,79 @@
+# Was ist HyperVenom?
+Ein Menü, das im RAM der PS5 lebt. Hier wählst du, welches Linux du nutzt, ohne alles neu von der Konsole zu laden.
+
+Denk an eine Konsole mit Kassetten:
+• Die PS5 mit HyperVenom ist die Konsole.
+• Jedes USB-Laufwerk mit Linux ist eine Kassette.
+• Wenn du ein System beendest, kommst du hierher zurück und kannst ein anderes nutzen.
+
+HyperVenom wird nicht auf der PS5 installiert. Schaltest du sie ganz aus, startet wieder ihr normales System und du musst Linux erneut laden.
+
+Was du in einem System machst, wird auf seinem Laufwerk gespeichert, wie am PC.
+# Starten und zurückkehren
+Zum Starten: Wähle ein System aus der Liste und drücke Starten. Der Bildschirm kann einige Sekunden schwarz bleiben.
+
+Um zu diesem Menü zurückzukehren, speichere deine Arbeit und nutze einen dieser Wege:
+• Schalte das System über sein eigenes Menü aus. Die PS5 bleibt an: Du kommst hierher zurück.
+• Öffne das HyperVenom-Symbol im System.
+
+Wählst du im System Neu starten, öffnet es sich von selbst wieder.
+
+Nach jedem System räumt HyperVenom auf, was es hinterlassen hat. Das nächste findet alles in Ordnung vor.
+# Laufwerke anschließen und entfernen
+Du kannst jederzeit ein USB-Laufwerk anschließen: Es erscheint von selbst in der Liste.
+
+Drücke vor dem Entfernen die Auswerfen-Taste mit dem Pfeil nach oben. Warte auf den Hinweis oder das orange Licht und ziehe es dann ab.
+
+Entferne nie das Laufwerk eines laufenden Systems. HyperVenom läuft weiter, aber nicht Gespeichertes geht verloren und das Laufwerk braucht vielleicht eine Reparatur.
+
+Erscheint ein Laufwerk nicht, drücke USB suchen. Hilft das nicht, probiere einen anderen Anschluss oder ein anderes Kabel.
+# Mehrere Systeme auf einem Laufwerk
+Ein Laufwerk kann mehrere Systeme enthalten, jedes in einer Datei. Sie heißen Unterkassetten. Solche Laufwerke haben die Taste Systeme: Drücke sie und wähle eines.
+
+• Jedes System behält seine Programme, Dateien und Einstellungen.
+• Die Datei wächst mit dem, was du nutzt, bis zu ihrer maximalen Größe.
+• Beim Beenden wird Gelöschtes wieder freier Platz auf dem Laufwerk.
+• Es läuft immer nur eines, und nur mit HyperVenom.
+
+Bei weniger als 2 GB freiem Platz siehst du einen Hinweis. Ist das Laufwerk fast voll, wird das System geordnet beendet, damit nichts beschädigt wird.
+
+Sie liegen im Ordner cartuchos auf einer ext4-Partition und ihre Namen enden auf .img.
+# Ist es sicher für meine PS5?
+HyperVenom läuft im RAM und schreibt nichts in das System der PS5. Trotzdem ist das Risiko nicht null:
+
+• Hitze: Linux kann die ganze Konsole auslasten. Wird sie zu heiß, kommt ein Hinweis, dann wird das System beendet und zuletzt die PS5 ausgeschaltet. Halte die Lüftungsschlitze frei.
+• Laufwerke: Ein System kann auf andere Laufwerke zugreifen. Nutze nur vertrauenswürdige und ziehe ab, was du nicht brauchst.
+• M.2-SSD: Wenn du eine mit PS5-Spielen hast, könnte Linux sie sehen. Formatiere sie nicht.
+• Linux wird mit anderen Programmen auf die PS5 geladen, die eigene Risiken haben.
+
+Bewahre wichtige Dateien immer auch an einem anderen Ort auf.
+# Das Licht der PS5
+Das Licht zeigt dir, was passiert, auch wenn der Bildschirm schwarz ist:
+
+• Lila: Du bist im Menü.
+• Blau, atmend: Warte und ziehe nichts ab.
+• Weiß: Ein System läuft.
+• Orange, ruhig: Du kannst das Laufwerk abziehen.
+• Orange, atmend: zu heiß. Speichern und beenden.
+• Rosa, schnell: Es gab ein Problem. Sieh auf den Bildschirm.
+
+Die einfache Regel: Wenn das Licht atmet, ziehe das Laufwerk nicht ab.
+# Controller, Tastatur und Maus
+Mit Controller:
+• Der linke Stick bewegt den Zeiger, das Steuerkreuz springt zwischen den Optionen.
+• Die ×-Taste wählt und die O-Taste geht zurück.
+• Das Touchpad des DualSense funktioniert wie beim Laptop: Ein Finger bewegt den Zeiger, Tippen wählt, zwei Finger scrollen.
+
+Der DualSense-Controller dieser Konsole funktioniert ohne Kabel: Drücke einmal seine PS-Taste. Kopple ihn in keinem System: Er würde die Verbindung zur Konsole verlieren. Er geht aus, wenn ein System startet; drücke dann wieder PS. Nach 10 Minuten ohne Nutzung geht er auch aus. Wenn er nicht reagiert, nutze das USB-Kabel.
+
+Mit Tastatur: Pfeile bewegen, Enter wählt und Esc geht zurück. Das Terminal braucht eine Tastatur.
+
+Mit Maus: Klicke auf die Taste dessen, was du öffnen willst.
+# Wenn etwas schiefgeht
+• Ein System bleibt schwarz: Geh zurück zum Menü, wähle Sicher 1080p und starte es erneut.
+• Das System reagiert nicht: Halte die Taste der PS5, bis sie ausgeht, und lade Linux erneut. Nicht Gespeichertes geht verloren.
+• Zwillings-Laufwerke: Zwei Laufwerke haben dieselben Namen, wie ein Klon und sein Original. Wirf eines aus.
+• Das Laufwerk muss geprüft werden: Öffne es an einem PC mit Linux und repariere es mit e2fsck.
+• Der Bildschirm bleibt länger als eine Minute schwarz: Halte die Taste der PS5, bis sie ausgeht, und lade Linux erneut.
+
+Windows läuft hier nicht: Es braucht seinen eigenen Kernel.

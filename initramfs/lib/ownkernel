@@ -1,0 +1,81 @@
+#!/bin/sh
+# ownkernel DEVICE
+# Starts the system on DEVICE with its own PS5 kernel, as if HyperVenom were not
+# here: the kernel and its initramfs are copied to RAM and kexec jumps to them.
+# HyperVenom ends with the jump, and comes back by starting it again from the PS5.
+# Returns only if something failed, with the reason in the message of the menu.
+HV=/hypervenom
+dev=$1 state=${HV_STATE:-/run/hypervenom} sys=${HV_SYS:-/sys}
+mnt=$state/own-mnt ram=$state/own-files
+. "$HV/lang"
+say() { "$HV/log" "own kernel: $1"; echo "   $(t "$@")"; t "$@" > "$state/message"; }
+end() { umount "$mnt" 2>/dev/null; rm -rf "$ram"; exit 1; }
+value() { blkid -c /dev/null -s "$1" -o value "$2" 2>/dev/null; } # TYPE DEVICE
+mkdir -p "$mnt" "$ram"
+say "Starting the system of $dev with its own kernel. Do not unplug the drive." \
+    "Iniciando el sistema de $dev con su propio kernel. No desconectes el disco." \
+    "Démarrage du système de $dev avec son propre noyau. Ne débranche pas le disque." \
+    "System auf $dev startet mit seinem eigenen Kernel. Laufwerk nicht abziehen."
+
+"$HV/hvui" --free "$dev" || { say "$dev is still in use. Try again in a few seconds." \
+    "$dev sigue en uso. Prueba otra vez en unos segundos." \
+    "$dev est encore utilisé. Réessaie dans quelques secondes." \
+    "$dev wird noch benutzt. Versuche es in ein paar Sekunden erneut."; end; }
+# The journal must be settled, or /boot could show files from before the last update.
+e2fsck -p "$dev"
+[ $? -lt 4 ] || { say "The drive needs a manual check: e2fsck $dev" "El disco necesita una revisión manual: e2fsck $dev" \
+    "Le disque doit être vérifié à la main : e2fsck $dev" "Das Laufwerk muss von Hand geprüft werden: e2fsck $dev"; end; }
+mount -t ext4 -o ro,nosuid,nodev,noexec "$dev" "$mnt" || { say "Could not mount $dev" "No se pudo montar $dev" \
+    "Impossible de monter $dev" "$dev konnte nicht eingehängt werden"; end; }
+version=$(sh "$HV/kernel-of" "$mnt") || { say "There is no PS5 kernel on $dev" "No hay un kernel de PS5 en $dev" \
+    "Aucun noyau PS5 sur $dev" "Kein PS5-Kernel auf $dev"; end; }
+part=$(readlink -f "$sys/class/block/${dev##*/}") disk=$part
+[ ! -e "$part/partition" ] || disk=${part%/*}
+twin=$("$HV/twins" "${disk##*/}" "$dev" "$mnt/etc/fstab" 2>/dev/null)
+[ -z "$twin" ] || { say "Not started: the drive $twin has the same names as $dev. Unplug one of them." \
+    "No se inició: el disco $twin tiene los mismos nombres que $dev. Desconecta uno de los dos." \
+    "Non démarré : le disque $twin a les mêmes noms que $dev. Débranche l'un des deux." \
+    "Nicht gestartet: Das Laufwerk $twin hat die gleichen Namen wie $dev. Ziehe eines der beiden ab."; end; }
+echo "   Linux $version"
+cp "$mnt/boot/vmlinuz-$version" "$ram/vmlinuz" && cp "$mnt/boot/initrd.img-$version" "$ram/initrd" || {
+    say "Could not read the kernel on $dev" "No se pudo leer el kernel de $dev" \
+        "Impossible de lire le noyau de $dev" "Der Kernel auf $dev ist nicht lesbar"; end; }
+umount "$mnt"
+
+# Its usual options are next to the loader files, on the boot partition of the drive.
+options=
+for p in "$disk/${disk##*/}"*; do
+    p=/dev/${p##*/}
+    [ "$(value TYPE "$p")" = vfat ] && mount -t vfat -o ro,nosuid,nodev,noexec "$p" "$mnt" 2>/dev/null || continue
+    [ ! -s "$mnt/cmdline.txt" ] || options=$(tr -s '\r\n\t ' ' ' < "$mnt/cmdline.txt")
+    umount "$mnt"
+    [ -z "$options" ] || break
+done
+# Without them, the ones of this kernel, which are right for the screen at least.
+[ -n "$options" ] || options=$(tr -s ' \n' '\n\n' < "${HV_CMDLINE:-/proc/cmdline}" | grep -vE '^(hypervenom\.|root=|kho=)' | tr '\n' ' ')
+# The root must be this drive, and not another one with that name.
+root=$(echo "$options" | tr ' ' '\n' | sed -n 's/^root=//p' | tail -n 1)
+case $root in
+    LABEL=*|UUID=*|PARTUUID=*) [ "$(value "${root%%=*}" "$dev")" = "${root#*=}" ] || root= ;;
+    *) root= ;; # names such as /dev/sda1 change
+esac
+[ -n "$root" ] || options="root=UUID=$(value UUID "$dev") $(echo "$options" | tr ' ' '\n' | grep -v '^root=' | tr '\n' ' ')"
+case " $options " in *" rootwait "*) ;; *) options="$options rootwait" ;; esac
+case $options in *ps5_rtc.write=*) ;; *) options="$options ps5_rtc.write=0" ;; esac
+options=$(echo $options)
+
+"$HV/kexec" -l "$ram/vmlinuz" --initrd="$ram/initrd" --command-line="$options" || {
+    say 'The kernel of the drive could not be loaded.' 'No se pudo cargar el kernel del disco.' \
+        "Le noyau du disque n'a pas pu être chargé." 'Der Kernel des Laufwerks konnte nicht geladen werden.'; end; }
+"$HV/log" "own kernel: jumping to $version with: $options"
+"$HV/log" --save-usb
+"$HV/light" running
+# Leave every filesystem clean, as before turning off.
+sync; [ -n "$HV_STATE" ] || { echo u > /proc/sysrq-trigger; sync; }
+echo "   $(t 'Jumping. The screen goes black for a moment.' 'Saltando. La pantalla se queda negra un momento.' \
+    "C'est parti. L'écran reste noir un instant." 'Los geht es. Der Bildschirm wird kurz schwarz.')"
+sleep 1
+"$HV/kexec" -e
+say 'The jump to the kernel of the drive failed.' 'Falló el salto al kernel del disco.' \
+    'Le passage au noyau du disque a échoué.' 'Der Sprung zum Kernel des Laufwerks ist fehlgeschlagen.'
+end

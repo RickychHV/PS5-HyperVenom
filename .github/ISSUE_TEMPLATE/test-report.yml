@@ -1,0 +1,58 @@
+name: Test report / Reporte de prueba
+description: How HyperVenom behaved on your PS5 / Cómo se portó HyperVenom en tu PS5
+title: "[Test] CFI-XXXX, firmware X.XX"
+labels: [test-report]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Follow docs/TESTING.md (docs/PROBAR.md en español). Failures are as useful as successes.
+        Never write serial numbers or attach firmware, keys, built images or Sony files.
+  - type: input
+    id: console
+    attributes: {label: "Console model / Modelo", placeholder: "CFI-1215A. NOT the serial number / NO el número de serie"}
+    validations: {required: true}
+  - type: input
+    id: firmware
+    attributes: {label: Firmware, placeholder: "11.60"}
+    validations: {required: true}
+  - type: input
+    id: linux
+    attributes: {label: "Loader, kernel and distro / Cargador, kernel y distro"}
+    validations: {required: true}
+  - type: input
+    id: screen
+    attributes: {label: "TV or monitor, and resolution / TV o monitor, y resolución"}
+  - type: input
+    id: version
+    attributes: {label: "HyperVenom version / Versión", placeholder: "v3.9.2-beta.1"}
+    validations: {required: true}
+  - type: dropdown
+    id: result
+    attributes:
+      label: "Result / Resultado"
+      options:
+        - "First round passed / Pasó la primera ronda"
+        - "Both rounds passed / Pasó las dos rondas"
+        - "It failed / Falló"
+        - "Heat or damaged files / Calor o archivos dañados"
+    validations: {required: true}
+  - type: textarea
+    id: tests
+    attributes: {label: "Tests that passed and failed / Pruebas que pasaron y fallaron", placeholder: "OK: 1-6. Failed / Falló: 7"}
+    validations: {required: true}
+  - type: textarea
+    id: seen
+    attributes: {label: "What you saw, and the light of the console / Qué viste, y la luz de la consola"}
+  - type: input
+    id: heat
+    attributes: {label: "Highest temperature / Temperatura más alta"}
+  - type: textarea
+    id: report
+    attributes: {label: "Report / Reporte", description: "Attach the file of host/report.py after reading it / Adjunta el archivo de host/report.py después de leerlo"}
+  - type: checkboxes
+    id: private
+    attributes:
+      label: "Privacy / Privacidad"
+      options:
+        - {label: "I read the report and it has nothing private / Leí el reporte y no tiene nada privado", required: true}

@@ -1,0 +1,81 @@
+#!/bin/sh
+# Temperature guard. Lives in RAM, so it protects the console with any guest.
+#
+# The fan curve belongs to the PS5 kernel (hwmon "ps5_fan", pwm1_enable = 2) and
+# works by itself. This guard covers what a guest could break:
+#   - a program took the fan to manual: give it back to the kernel once it is warm
+#   - 88 C: the light of the PS5 warns, until it is below 80 C
+#   - 92 C for 10 s: ask for the guest to be closed (see cartridge)
+#   - 97 C for 6 s: power off
+#
+# It reads the temperature of the chip from the chip itself (amdgpu, k10temp).
+# The sensors of ps5_fan are left alone: on kernels older than 9 December 2026
+# each reading is a request to the power controller of the console, and programs
+# that asked all the time are reported to turn it off (ps5-linux-patches #76, #92).
+HV=/hypervenom
+state=${HV_STATE:-/run/hypervenom} hwmon=${HV_HWMON:-/sys/class/hwmon}
+WARM=70 WARN=88 HOT=92 CRITICAL=97 STEP=2
+
+if [ "$1" = --ensure ]; then
+    read -r pid 2>/dev/null < "$state/thermal.pid"
+    [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && exit 0
+    "$HV/thermal" </dev/null >/dev/null 2>&1 &
+    exit 0
+fi
+echo $$ > "$state/thermal.pid"
+hot=0 critical=0 fan='' ticks=0 top=0 wait=0 slow=0
+heat() {
+    read -r m 2>/dev/null < "$1" || return
+    m=$((m / 1000))
+    # Above 125 C it is a broken reading, not a temperature.
+    [ "$m" -le "$max" ] || [ "$m" -ge 125 ] || max=$m
+}
+while :; do
+    # Sensors can appear late, as their drivers load.
+    [ -n "$fan" ] || for h in "$hwmon"/*; do
+        [ "$(cat "$h/name" 2>/dev/null)" = ps5_fan ] && fan=$h
+    done
+    max=0
+    for h in "$hwmon"/*; do
+        read -r name 2>/dev/null < "$h/name" || continue
+        case $name in amdgpu|k10temp) heat "$h/temp1_input" ;; esac
+    done
+    if [ "$max" = 0 ] && [ -n "$fan" ]; then
+        # Nothing else to read: ask ps5_fan for one sensor, every 10 seconds.
+        if [ "$wait" -le 0 ]; then heat "$fan/temp1_input"; slow=$max wait=10; fi
+        wait=$((wait - STEP)) max=$slow
+    fi
+    if [ -n "$fan" ] && [ "$max" -gt 0 ]; then : > "$state/thermal-ok"; else rm -f "$state/thermal-ok"; fi
+    echo "$max" > "$state/temperature"
+    [ "$max" -le "$top" ] || top=$max
+
+    if [ -n "$fan" ] && [ "$max" -ge "$WARM" ]; then
+        read -r mode < "$fan/pwm1_enable"
+        if [ "$mode" != 2 ]; then
+            echo 2 > "$fan/pwm1_enable"
+            "$HV/log" "thermal: $max C with the fan on manual ($mode), automatic curve restored"
+        fi
+    fi
+
+    if [ "$max" -ge "$WARN" ]; then "$HV/light" heat; elif [ "$max" -lt 80 ]; then "$HV/light" cool; fi
+    if [ "$max" -ge "$HOT" ]; then hot=$((hot + STEP)); else hot=0; fi
+    if [ "$max" -ge "$CRITICAL" ]; then critical=$((critical + STEP)); else critical=0; fi
+    if [ "$critical" -ge 6 ]; then
+        "$HV/log" "thermal: $max C, powering off"
+        [ -z "$HV_HWMON" ] || { echo off > "$state/would-power-off"; exit 0; }
+        sync & sleep 3
+        echo u > /proc/sysrq-trigger; sleep 1
+        "$HV/hvui" --poweroff; echo o > /proc/sysrq-trigger
+    fi
+    if [ "$hot" -ge 10 ] && [ ! -e "$state/overheat" ]; then
+        "$HV/log" "thermal: $max C, closing the guest"
+        echo "$max" > "$state/overheat"
+    elif [ "$max" -lt 80 ]; then
+        rm -f "$state/overheat"
+    fi
+    ticks=$((ticks + 1))
+    if [ "$ticks" -ge 150 ]; then # every 5 minutes
+        "$HV/log" "thermal: $max C now, $top C at most"; ticks=0 top=0
+    fi
+    sleep "$STEP"
+done

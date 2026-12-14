@@ -1,0 +1,328 @@
+#!/bin/sh
+# cartridge DEVICE
+# Runs the Linux system on DEVICE as a guest of the RAM manager, on the kernel
+# that is already running: the kernel installed on the drive is never used.
+# The user is warned, inside the guest, before anything closes it.
+# Returns when the guest powers off, crashes or loses its drive. A guest that
+# restarts is started again, on a new kernel (see reload). Called by PID 1.
+HV=/hypervenom
+dev=$1 state=/run/hypervenom mnt=/run/hypervenom/cart cg=/sys/fs/cgroup/hypervenom-cart
+kver=$(uname -r)
+. "$HV/lang"
+say() { "$HV/log" "cartridge: $1"; echo "   $(t "$@")"; t "$@" > "$state/message"; }
+lent="usr/local/bin/hypervenom usr/local/share/applications/hypervenom.desktop"
+
+# Shows a notice on the desktop of the guest, and on its consoles.
+warn() {
+    run=$(echo "/proc/$(cut -d' ' -f1 "/proc/$guest/task/$guest/children")/root/run")
+    t "$@" > "$run/hypervenom-warning"
+    "$HV/log" "cartridge: warned the user: $1"
+}
+
+rm -f "$state/message"
+mkdir -p "$mnt"
+
+# PARTITION#UUID is a system in a file (see subcart): from here on, a loop device.
+sub=
+case $dev in *'#'*)
+    sub=$dev
+    dev=$(sh "$HV/subcart" open "$sub") || { "$HV/light" problem; exit 1; } ;;
+esac
+# Its file grows on a drive that others share. Never let that drive fill up.
+watch_space() {
+    [ -n "$sub" ] && [ $((seconds % 10)) = 0 ] || return 0
+    case $(sh "$HV/subcart" watch) in
+        full)
+            [ -z "$space" ] || [ "$space" = low ] || return 0
+            space=full
+            warn 'The drive is full. This system closes now, so that nothing is damaged.' \
+        'El disco se llenó. Este sistema se cierra ahora para que no se dañe nada.' \
+        'Le disque est plein. Ce système se ferme maintenant pour ne rien abîmer.' \
+        'Das Laufwerk ist voll. Dieses System wird jetzt beendet, damit nichts beschädigt wird.'
+            kill -38 $(cat "/proc/$guest/task/$guest/children") 2>/dev/null ;;
+        low)
+            [ -z "$space" ] || return 0
+            space=low
+            warn 'Less than 2 GB are free on the drive. Delete something: if it fills up, this system will be closed.' \
+        'Quedan menos de 2 GB libres en el disco. Borra algo: si se llena, este sistema se cerrará.' \
+        'Il reste moins de 2 Go sur le disque. Supprime quelque chose : si jamais il se remplit, ce système sera fermé.' \
+        'Auf dem Laufwerk sind weniger als 2 GB frei. Lösche etwas: Wenn es voll ist, wird dieses System beendet.' ;;
+    esac
+} 2>/dev/null
+
+# A guest can let the USB controllers sleep to save power, and on the PS5 one that
+# sleeps may never wake up (ps5-linux-patches #82): keep them awake.
+usb_awake() { for c in /sys/bus/pci/drivers/xhci_hcd/0*; do echo on > "$c/power/control"; done; } 2>/dev/null
+
+# Keeps the light of the PS5 in step with the guest. Its systemd says when it has
+# started and when it begins to close (guest-run: hypervenom-ready.service). A
+# guest without systemd says nothing: after 90 seconds, assume it is running.
+follow() {
+    seconds=$((seconds + 1)) now=busy
+    if [ -e "/proc/$(cut -d' ' -f1 "/proc/$guest/task/$guest/children")/root/run/hypervenom-running" ]; then
+        ready=1 now=running
+    elif [ -z "$ready" ] && [ "$seconds" -ge 90 ]; then now=running; fi
+    [ "$now" = "$shown" ] || "$HV/light" "$now"
+    shown=$now
+} 2>/dev/null
+
+# The disk (sdb) of a partition (/dev/sdb1), and the other disks that have names
+# the system of this one could confuse with its own (see twins), as "sdb, sdc".
+disk_of() {
+    p=$(readlink -f "/sys/class/block/${1##*/}")
+    [ ! -e "$p/partition" ] || p=${p%/*}
+    echo "${p##*/}"
+}
+list_twins() { "$HV/twins" "$(disk_of "$dev")" "$dev" "$mnt/etc/fstab" 2>/dev/null | sed 's/ /, /g'; }
+
+# While the guest runs: a new drive with the same names as the system may be a
+# clone that the guest mounts by mistake. blkid can hang on a broken drive, so it
+# runs in the background and the answer is picked up on a later turn of the loop.
+# Nothing is closed because of it: the user is only warned.
+watch_twins() {
+    if [ -n "$tjob" ]; then
+        kill -0 "$tjob" 2>/dev/null && return 0
+        tjob=
+        found=; read -r found 2>/dev/null < "$state/twins.answer"
+        new=
+        for n in $(echo "$found" | tr -d ,); do
+            case " $tknown " in *" $n "*) ;; *) new="$new${new:+, }$n" ;; esac
+        done
+        tknown=$(echo "$found" | tr -d ,)
+        [ -z "$new" ] || warn "A drive with the same names as the running system was plugged in ($new). Unplug it, or do not update the system until you do." \
+        "Se conectó un disco con los mismos nombres que el sistema en marcha ($new). Desconéctalo, o no actualices el sistema mientras tanto." \
+        "Un disque avec les mêmes noms que le système en cours a été branché ($new). Débranche-le, ou ne mets pas le système à jour en attendant." \
+        "Ein Laufwerk mit den gleichen Namen wie das laufende System wurde angesteckt ($new). Ziehe es ab oder aktualisiere das System bis dahin nicht."
+    fi
+    # Only look again when the list of partitions has changed (and no look is running).
+    plist=$(cat /proc/partitions)
+    [ "$plist" != "$tparts" ] && [ -z "$tjob" ] || return 0
+    tparts=$plist
+    ( list_twins > "$state/twins.new"; mv "$state/twins.new" "$state/twins.answer" ) &
+    tjob=$!
+} 2>/dev/null
+
+# Runs the guest once. Returns 10 if it asked to restart.
+run_guest() {
+    clear; echo
+    echo "   $(t "Starting the system on $dev..." "Iniciando el sistema de $dev..." "Démarrage du système de $dev..." "System auf $dev wird gestartet...")"
+    echo "   $(t 'Do not unplug the drive.' 'No desconectes el disco.' 'Ne débranche pas le disque.' 'Laufwerk nicht abziehen.')"; echo
+    # A system in a file reads through two file systems: slower to start and to load (README).
+    [ -z "$sub" ] || { echo "   $(t 'Note: a system in a file is slower than one on its own partition.' \
+        'Aviso: un sistema en archivo va más lento que uno en su propia partición.' \
+        'Note : un système dans un fichier est plus lent que sur sa propre partition.' \
+        'Hinweis: Ein System in einer Datei ist langsamer als auf einer eigenen Partition.')"; echo; }
+    : > "$state/verbose" # every step on the screen, until the guest writes on it
+    # The internal Wi-Fi may be renewing (keep, wifi-test --renew): the system must find the card.
+    n=0; while [ -e "$state/wifi-renewing" ] && [ "$n" -lt 30 ]; do sleep 1; n=$((n + 1)); done
+    "$HV/log" "cartridge: starting $dev"
+    "$HV/light" busy
+    if [ "$(cat /sys/class/dmi/id/product_name 2>/dev/null)" = "PlayStation 5" ] && [ ! -e "$state/thermal-ok" ]; then
+        say 'This kernel does not report the PS5 fan and temperature. For safety, nothing was started.' \
+        'Este kernel no informa del ventilador ni la temperatura. Por seguridad no se inició nada.' \
+        "Ce noyau n'indique ni le ventilateur ni la température. Par sécurité, rien n'a été démarré." \
+        'Dieser Kernel meldet weder Lüfter noch Temperatur. Zur Sicherheit wurde nichts gestartet.'
+        return 1
+    fi
+    # The drivers may still be loading if the user was quick.
+    n=0
+    while [ ! -e "$state/hardware-done" ] && [ "$n" -lt 30 ]; do sleep 1; n=$((n + 1)); done
+
+    # Never mount a filesystem that something else still holds.
+    "$HV/hvui" --free "$dev" || { say "$dev is still in use. Try again in a few seconds." \
+        "$dev sigue en uso. Prueba otra vez en unos segundos." \
+        "$dev est encore utilisé. Réessaie dans quelques secondes." \
+        "$dev wird noch benutzt. Versuche es in ein paar Sekunden erneut."; return 1; }
+    # Repairs only what is safe to repair; anything else is left for the user.
+    e2fsck -p "$dev"
+    [ $? -lt 4 ] || { say "The drive needs a manual check: e2fsck $dev" \
+        "El disco necesita una revisión manual: e2fsck $dev" \
+        "Le disque doit être vérifié à la main : e2fsck $dev" \
+        "Das Laufwerk muss von Hand geprüft werden: e2fsck $dev"; return 1; }
+    mount -t ext4 -o rw "$dev" "$mnt" || { say "Could not mount $dev" "No se pudo montar $dev" "Impossible de monter $dev" "$dev konnte nicht eingehängt werden"; return 1; }
+    if [ ! -x "$mnt/sbin/init" ] && [ ! -h "$mnt/sbin/init" ]; then
+        umount "$mnt"; say "There is no Linux system on $dev" "No hay un sistema Linux en $dev" "Aucun système Linux sur $dev" "Kein Linux-System auf $dev"; return 1
+    fi
+
+    # With a clone connected, the system could mount the wrong partition and an update would write there.
+    twin=$(list_twins)
+    if [ -n "$twin" ]; then
+        umount "$mnt"
+        say "Not started: the drive $twin has the same names (labels or UUIDs) as $dev. Unplug one of them." \
+        "No se inició: el disco $twin tiene los mismos nombres (etiquetas o UUID) que $dev. Desconecta uno de los dos." \
+        "Non démarré : le disque $twin a les mêmes noms (labels ou UUID) que $dev. Débranche l'un des deux." \
+        "Nicht gestartet: Das Laufwerk $twin hat die gleichen Namen (Labels oder UUIDs) wie $dev. Ziehe eines der beiden ab."
+        return 1
+    fi
+
+    # An image without its driver pack can still borrow the files of a PS5 system.
+    if [ ! -e "$state/hardware-ready" ] && [ -d "$mnt/usr/lib/modules/$kver" ]; then
+        mkdir -p /usr/lib/modules /usr/lib/firmware
+        cp -R "$mnt/usr/lib/modules/$kver" /usr/lib/modules/ &&
+            for f in "$mnt"/usr/lib/firmware/nxp "$mnt"/usr/lib/firmware/aic* "$mnt"/usr/lib/firmware/regulatory.db*; do
+                [ ! -e "$f" ] || cp -R "$f" /usr/lib/firmware/ || break
+            done && : > "$state/hardware-ready"
+    fi
+    # Places to lend the modules and the "hypervenom" command. These empty
+    # entries, and the one for its icon, are all that is written to the drive for
+    # the PS5. They are removed at the end.
+    modules=usr/lib/modules
+    [ -h "$mnt/lib" ] || [ ! -d "$mnt/lib/modules" ] || modules=lib/modules
+    mkdir -p "$mnt/$modules/$kver" "$mnt/usr/local/bin" "$mnt/usr/local/share/applications"
+    # WirePlumber chooses the sound output. Each version has its own kind of settings.
+    audio=
+    if [ -d "$mnt/usr/share/wireplumber/main.lua.d" ]; then audio=etc/wireplumber/main.lua.d/51-hypervenom.lua
+    elif [ -e "$mnt/usr/share/wireplumber/wireplumber.conf" ]; then audio=etc/wireplumber/wireplumber.conf.d/51-hypervenom.conf; fi
+    [ -z "$audio" ] || mkdir -p "$mnt/${audio%/*}"
+    for f in $lent $audio; do [ -e "$mnt/$f" ] || : > "$mnt/$f"; done
+
+    last=$(stat -c %Y "$mnt/var/lib/systemd/timesync/clock" 2>/dev/null) &&
+        [ "$last" -gt "$(date +%s)" ] && date -s "@$last" >/dev/null
+
+    # The guest brings its own udev and network manager, and Bluetooth too, unless
+    # hypervenom.pad-audio=1: then HyperVenom keeps it, for the headphones of the gamepads.
+    { grep -qw 'hypervenom.pad-audio=1' /proc/cmdline && "$HV/bluetooth" audio; } || "$HV/bluetooth" stop
+    udevadm control --exit 2>/dev/null
+    for p in $(pidof dhcpcd); do kill "$p"; done
+    : > /claude-network-down
+
+    mkdir -p "$cg"
+    for c in $(cat /sys/fs/cgroup/cgroup.controllers); do
+        echo "+$c" > /sys/fs/cgroup/cgroup.subtree_control
+    done 2>/dev/null
+
+    "$HV/log" "cartridge: ready to start the guest"
+    rm -f "$state/verbose"
+    "$HV/log" --save "$mnt"
+    : > "$state/used" # see reload
+    "$HV/unshare" --mount --uts --ipc --pid --fork -- \
+        sh "$HV/cartridge-enter" "$mnt" "$cg" "$modules" "$audio" 2>>"$state/guest-errors" &
+    guest=$!
+
+    # Follow the drive and the temperature.
+    disk=$(readlink -f "/sys/class/block/${dev##*/}")
+    if [ -n "$sub" ]; then part=${sub%%#*}; disk=$(readlink -f "/sys/class/block/${part##*/}"); fi
+    space=
+    usb=$disk id=
+    while [ -n "$usb" ] && [ ! -e "$usb/idVendor" ]; do usb=${usb%/*}; done
+    [ -z "$usb" ] || id=$(cat "$usb/idVendor"):$(cat "$usb/idProduct")
+    lost='' weak='' hot='' warm='' ready='' seconds=0 shown=busy
+    rm -f "$state/twins.answer" "$state/twins.new"
+    tjob='' tknown='' tparts='' # looks once at the start too: a drive may have arrived meanwhile
+    "$HV/hvui" --watch-pads on </dev/null >/dev/null 2>&1 &
+    watcher=$!
+    while kill -0 "$guest" 2>/dev/null; do
+        if [ ! -e "$disk" ]; then
+            "$HV/light" problem
+            lost=1; : > "$state/drive-lost"; : > "$state/save-log"
+            # Errors of the fast way to talk to USB drives, not a hand or a cable.
+            [ -z "$id" ] || ! dmesg | tail -n 60 | grep -q 'uas_eh_' || ! "$HV/uas-off" "$id" || weak=1
+            echo 1 > "$cg/cgroup.kill"; break
+        fi
+        follow
+        watch_twins
+        watch_space
+        "$HV/thermal" --ensure
+        # If the console turns off by itself, there is a record up to the last 5 minutes.
+        [ $((seconds % 300)) -ne 299 ] || [ ! -s "$state/log-usb-id" ] || "$HV/log" --save-usb &
+        if [ -e "$state/overheat" ]; then
+            # Time to save, then ask systemd to power off (SIGRTMIN+4), then insist.
+            hot=$((${hot:-0} + 1))
+            [ "$hot" -ne 1 ] || warn 'The PS5 is too hot. Save your work now: this system closes in 20 seconds.' \
+        'La PS5 está demasiado caliente. Guarda tus cambios ya: este sistema se cerrará en 20 segundos.' \
+        'La PS5 est trop chaude. Enregistre ton travail maintenant : ce système se ferme dans 20 secondes.' \
+        'Die PS5 ist zu heiß. Speichere jetzt: Dieses System wird in 20 Sekunden beendet.'
+            [ "$hot" -ne 20 ] || kill -38 $(cat "/proc/$guest/task/$guest/children") 2>/dev/null
+            [ "$hot" -lt 45 ] || { echo 1 > "$cg/cgroup.kill"; break; }
+        else
+            hot=''; read -r degrees 2>/dev/null < "$state/temperature"
+            if [ "${degrees:-0}" -ge 88 ] && [ -z "$warm" ]; then
+                warm=1
+                warn "The PS5 is very hot ($degrees C). Save your work and check that its vents are clear." \
+        "La PS5 está muy caliente ($degrees °C). Guarda tus cambios y revisa que las rejillas no estén tapadas." \
+        "La PS5 est très chaude ($degrees °C). Enregistre ton travail et vérifie que les aérations sont dégagées." \
+        "Die PS5 ist sehr heiß ($degrees °C). Speichere deine Arbeit und prüfe, ob die Lüftungsschlitze frei sind."
+            elif [ "${degrees:-0}" -lt 80 ]; then warm=''; fi
+        fi
+        sleep 1
+    done
+    wait "$guest" 2>/dev/null
+    rc=$?
+    kill "$watcher" 2>/dev/null; wait "$watcher" 2>/dev/null
+    [ -z "$tjob" ] || kill "$tjob" 2>/dev/null
+    rm -f "$state/twins.answer" "$state/twins.new"
+    "$HV/log" "cartridge: guest ended with status $rc. $(cat "$state/guest-errors")"
+    rm -f "$state/guest-errors"
+    [ -n "$lost" ] || "$HV/light" busy
+
+    echo 1 > "$cg/cgroup.kill" 2>/dev/null
+    sleep 1
+    [ ! -e "$state/bluetooth/audio" ] || "$HV/bluetooth" stop # no more programs use its sound card
+    find "$cg" -depth -type d -exec rmdir {} + 2>/dev/null
+    for f in $lent $audio; do [ -s "$mnt/$f" ] || rm -f "$mnt/$f"; done
+    [ -z "$audio" ] || rmdir "$mnt/${audio%/*}" "$mnt/etc/wireplumber" 2>/dev/null
+    rmdir "$mnt/$modules/$kver" 2>/dev/null
+    "$HV/bluetooth" return "$mnt"
+    [ -n "$lost" ] || "$HV/log" --save "$mnt"
+    if [ -n "$lost" ]; then
+        umount -l "$mnt"
+    else
+        [ -z "$sub" ] || [ -n "$hot" ] || sh "$HV/subcart" trim "$mnt"
+        # Close the filesystem for real, so that the drive can be ejected.
+        sync; n=0
+        until umount "$mnt" 2>/dev/null; do
+            n=$((n + 1))
+            [ "$n" -lt 15 ] || { "$HV/log" "cartridge: $dev is busy"; umount -l "$mnt"; break; }
+            sleep 1
+        done
+    fi
+
+    usb_awake
+    /usr/lib/systemd/systemd-udevd --daemon --resolve-names=never
+    if [ -n "$weak" ]; then
+        say 'The drive stopped answering and its system was closed. Plug it in again: it will use a slower, safer mode.' \
+        'El disco dejó de responder y su sistema se cerró. Vuelve a conectarlo: usará un modo más lento y seguro.' \
+        'Le disque ne répondait plus et son système a été fermé. Rebranche-le : il utilisera un mode plus lent et plus sûr.' \
+        'Das Laufwerk antwortete nicht mehr, sein System wurde beendet. Stecke es neu ein: Es nutzt dann einen langsameren, sichereren Modus.'
+    elif [ -n "$lost" ]; then
+        say 'The drive was unplugged and its system was closed.' \
+        'Se desconectó el disco y su sistema se cerró.' \
+        'Le disque a été débranché et son système a été fermé.' \
+        'Das Laufwerk wurde abgezogen und sein System beendet.'
+    elif [ -n "$hot" ]; then
+        say 'The system was closed because the PS5 was too hot.' \
+        'El sistema se cerró porque la PS5 estaba demasiado caliente.' \
+        'Le système a été fermé car la PS5 était trop chaude.' \
+        'Das System wurde beendet, weil die PS5 zu heiß war.'
+    elif [ "$rc" = 129 ]; then # SIGHUP: how the kernel reports a restart
+        return 10
+    else
+        say 'The system was closed.' 'El sistema se cerró.' 'Le système a été fermé.' 'Das System wurde beendet.'
+    fi
+}
+
+while :; do
+    rm -f "$state/verbose"
+    started=$(cut -d. -f1 /proc/uptime)
+    run_guest
+    case $? in 10) ;; 1) "$HV/light" problem; break ;; *) break ;; esac
+    # A guest that restarts at once is failing: go back to the menu.
+    if [ $(($(cut -d. -f1 /proc/uptime) - started)) -lt 20 ]; then
+        "$HV/light" problem
+        say 'The system restarted too soon, so it was not started again.' \
+        'El sistema se reinició demasiado pronto y no se volvió a iniciar.' \
+        "Le système a redémarré trop tôt et n'a pas été relancé." \
+        'Das System startete zu früh neu und wurde nicht wieder gestartet.'
+        break
+    fi
+    "$HV/log" "cartridge: the guest asked to restart"
+    # "Restart" in the guest: a new kernel, which opens this same system by itself.
+    # It only returns if that cannot be done: then, start it again on this kernel.
+    rm -f "$state/message"
+    blkid -c /dev/null -s UUID -o value "$dev" > "$state/restart"
+    [ -z "$sub" ] || sh "$HV/subcart" close
+    sh "$HV/reload"
+    rm -f "$state/restart"
+    [ -z "$sub" ] || dev=$(sh "$HV/subcart" open "$sub") || { sub=; "$HV/light" problem; break; }
+done
+[ -z "$sub" ] || sh "$HV/subcart" close

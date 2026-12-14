@@ -1,0 +1,52 @@
+#!/bin/sh
+# Plain menu, used if the graphical one cannot run or with hypervenom.ui=text.
+HV=/hypervenom state=/run/hypervenom
+. "$HV/lang"
+clear; echo
+tail -n 8 "$HV/logo.txt"
+echo
+[ -s "$state/message" ] && { printf '   * '; cat "$state/message"; rm -f "$state/message"; echo; }
+sh "$HV/scan" > "$state/systems"
+n=0
+while IFS='	' read -r ok dev _ name detail disk own; do
+    case $ok in box) continue ;; sub) ok=ok ;; esac # this menu shows the systems of each drive in the same list
+    # A twin is numbered to be ejected; starting it is refused by cartridge.
+    if [ "$ok" = ok ] || [ "$ok" = twin ]; then n=$((n + 1)); echo "     $n  $name  ($detail)"; echo "$dev $disk" >> "$state/systems.$$"
+        [ "$ok" != ok ] || [ "${own:--}" = - ] || echo "        k$n  $(t "Start it with its own kernel, $own" "Iniciarlo con su propio kernel, $own" "Le démarrer avec son propre noyau, $own" "Mit seinem eigenen Kernel starten, $own")"
+    else echo "     -  $name  ($detail)"; fi
+done < "$state/systems"
+[ "$n" -gt 0 ] || echo "     $(t 'No Linux drive connected' 'No hay ningún disco con Linux' 'Aucun disque avec Linux' 'Kein Laufwerk mit Linux')"
+echo
+echo "     e1 $(t 'Eject drive 1 (e2, e3...)' 'Expulsar el disco 1 (e2, e3...)' 'Éjecter le disque 1 (e2, e3...)' 'Laufwerk 1 auswerfen (e2, e3...)')"
+[ -x /init.stock ] && echo "     n  $(t 'Normal boot' 'Arranque normal' 'Démarrage normal' 'Normaler Start')"
+echo "     p  $(t 'Safe screen 1080p, on or off' 'Pantalla segura 1080p, poner o quitar' 'Écran sûr 1080p, activer ou non' 'Sicherer Bildschirm 1080p, an oder aus')"
+echo "     t  Terminal"
+echo "     l  Language / Idioma / Langue / Sprache ($lang)"
+echo "     r  $(t 'Restart' 'Reiniciar' 'Redémarrer' 'Neu starten')"
+echo "     a  $(t 'Power off' 'Apagar' 'Éteindre' 'Ausschalten')"
+echo "     d  $(t 'Detect USB' 'Detectar USB' 'Détecter USB' 'USB suchen')"
+echo "     Enter  $(t 'Refresh' 'Actualizar' 'Actualiser' 'Aktualisieren')"
+[ ! -s "$state/light" ] || { echo; echo "   $(t 'Light: purple menu, blue wait, white running, orange unplug, pink problem' \
+    'Luz: morado menú, azul espera, blanco en marcha, naranja ya puedes quitar el disco, rosa problema' \
+    'Lumière : violet menu, bleu attends, blanc en marche, orange débranche, rose problème' \
+    'Licht: lila Menü, blau warten, weiß läuft, orange abziehen, rosa Problem')"; }
+printf '\n   > '
+read -r k
+sure() { printf '   %s ' "$(t 'Sure? (y/n)' '¿Seguro? (s/n)' 'Sûr ? (o/n)' 'Sicher? (j/n)')"; yes_; }
+action=
+case $k in
+    '') ;;
+    n) action=stock ;;
+    d) action=detect ;;
+    p) action=screen ;;
+    t) action=shell ;;
+    l) case $lang in es) echo en ;; en) echo fr ;; fr) echo de ;; *) echo es ;; esac > "$state/language" ;;
+    r) sure && action=reboot ;;
+    a) sure && action=poweroff ;;
+    e[0-9]*) disk=$(sed -n "${k#e}p" "$state/systems.$$" 2>/dev/null | cut -d' ' -f2); [ "${disk:--}" = - ] || action="eject $disk" ;;
+    k[0-9]*) dev=$(sed -n "${k#k}p" "$state/systems.$$" 2>/dev/null | cut -d' ' -f1); [ -z "$dev" ] || action="ownkernel $dev" ;;
+    *[!0-9]*) ;;
+    *) dev=$(sed -n "${k}p" "$state/systems.$$" 2>/dev/null | cut -d' ' -f1); [ -z "$dev" ] || action="cartridge $dev" ;;
+esac
+rm -f "$state/systems.$$"
+[ -z "$action" ] || echo "$action" > "$state/action"

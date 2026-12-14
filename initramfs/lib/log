@@ -1,0 +1,100 @@
+#!/bin/sh
+# log MESSAGE   add a line to the log in RAM
+# log --save [MOUNTPOINT]   write the log and a system snapshot to a disk
+# log --save-on DEVICE      the same, only if DEVICE is the one chosen for the log
+#
+# Saving is opt-in: it needs hypervenom.log=LABEL=name (or UUID=, or a device)
+# on the kernel command line. The file goes to /var/log/hypervenom there.
+# log --save-usb            the same, only with hypervenom.log=USB: the drive that
+#                           HyperVenom itself started from (FAT32), hypervenom/registro
+state=${HV_STATE:-/run/hypervenom} log=$state/log
+mkdir -p "$state"
+case $1 in --save|--save-on|--save-usb) ;; *)
+    line="[$(cut -d' ' -f1 /proc/uptime)] $*"
+    echo "$line" >> "$log"
+    # While something starts, the user sees it on the screen too (see setup).
+    [ ! -e "$state/verbose" ] || echo "   $line" 2>/dev/null > /dev/tty1
+    exit 0 ;;
+esac
+target=$(tr ' ' '\n' < "${HV_CMDLINE:-/proc/cmdline}" | sed -n 's/^hypervenom\.log=//p' | tail -n 1)
+[ -n "$target" ] || exit 0
+
+[ "$1" != --save-usb ] || [ "$target" = USB ] || exit 0
+
+[ -s "$state/log-name" ] || echo "$(date +%Y%m%d-%H%M%S)-$(cut -c1-8 /proc/sys/kernel/random/boot_id).log" > "$state/log-name"
+name=$(cat "$state/log-name")
+
+write() { # DIRECTORY
+    ( umask 077
+      mkdir -p "$1" &&
+      {
+          echo "PS5-HyperVenom  $(uname -r)  saved at $(cut -d' ' -f1 /proc/uptime) s"
+          echo; echo '== events';  cat "$log"
+          echo; echo '== command line'; cat /proc/cmdline
+          echo; echo '== memory'; grep -E '^(Mem|Cached|Shmem|Slab)' /proc/meminfo
+          echo; echo '== display'; for f in /sys/class/drm/card*-*/status; do echo "$f $(cat "$f")"; done
+          echo; echo '== disks';   cat /proc/partitions
+          echo; echo '== input';   grep '^N:' /proc/bus/input/devices
+          echo; echo '== network'; ip addr
+          echo; echo '== mounts';  cat /proc/mounts
+          echo; echo '== processes'; ps
+          echo; echo '== kernel';  dmesg
+      } > "$1/$name" 2>&1 )
+}
+
+save_usb() {
+    mnt=$state/usblog; mkdir -p "$mnt"
+    # Once found, only that one: opening the boot partition of a running system,
+    # even for a moment, could keep the system from using it.
+    known=$(cat "$state/log-usb-id" 2>/dev/null)
+    for dev in $(blkid -c /dev/null -t "${known:-TYPE=vfat}" -o device); do
+        mount -t vfat -o ro,nosuid,nodev,noexec,iocharset=cp437 "$dev" "$mnt" 2>/dev/null || continue
+        if [ -f "$mnt/hypervenom/hypervenom.img" ] && mount -o remount,rw "$mnt"; then
+            dir=$mnt/hypervenom/registro; mkdir -p "$dir"
+            # There is no clock at first, so the files are numbered. The last 30 stay.
+            if [ ! -s "$state/log-usb" ]; then
+                n=$(ls "$dir" | sed -n 's/^0*\([1-9][0-9]*\)-.*\.log$/\1/p' | sort -n | tail -n 1)
+                n=$((${n:-0} + 1))
+                printf '%04d-%s.log\n' "$n" "$(cut -c1-8 /proc/sys/kernel/random/boot_id)" > "$state/log-usb"
+                [ "$n" -le 30 ] || rm -f "$dir/$(printf '%04d' $((n - 30)))"-*.log
+            fi
+            if [ -z "$known" ]; then
+                echo "UUID=$(blkid -c /dev/null -s UUID -o value "$dev")" > "$state/log-usb-id"
+                # The menu ejects this drive once everything is in RAM.
+                own=$(readlink -f "/sys/class/block/${dev##*/}"); [ ! -e "$own/partition" ] || own=${own%/*}
+                echo "${own##*/}" > "$state/own-drive"
+            fi
+            name=$(cat "$state/log-usb")
+            write "$dir"; sync; umount "$mnt"
+            return
+        fi
+        umount "$mnt"
+    done
+    return 1
+}
+if [ "$target" = USB ]; then
+    # Never on the drive of a system. A card reader may hang: wait for it 10 seconds at most.
+    rm -f "$state/save-log"
+    mkdir "$state/saving" 2>/dev/null || exit 1
+    ( save_usb; rmdir "$state/saving" ) >/dev/null 2>&1 &
+    job=$! n=0
+    while kill -0 "$job" 2>/dev/null && [ "$n" -lt 50 ]; do sleep .2; n=$((n + 1)); done
+    exit 0
+fi
+
+if [ "$1" = --save-on ]; then
+    case $target in
+        LABEL=*) [ "LABEL=$(blkid -c /dev/null -s LABEL -o value "$2")" = "$target" ] || exit 0 ;;
+        UUID=*) [ "UUID=$(blkid -c /dev/null -s UUID -o value "$2")" = "$target" ] || exit 0 ;;
+        *) [ "$2" = "$target" ] || exit 0 ;;
+    esac
+    rm -f "$state/save-log" # one try
+    target=$2
+elif [ -n "$2" ]; then write "$2/var/log/hypervenom"; exit; fi
+case $target in LABEL=*|UUID=*) dev=$(blkid -l -t "$target" -o device) ;; *) dev=$target ;; esac
+[ -b "$dev" ] || exit 1
+mnt=$state/logdisk; mkdir -p "$mnt"
+mount -t ext4 "$dev" "$mnt" || exit 1
+write "$mnt/var/log/hypervenom"; rc=$?
+sync; umount "$mnt"
+exit "$rc"

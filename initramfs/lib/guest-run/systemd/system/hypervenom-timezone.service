@@ -1,0 +1,8 @@
+[Unit]
+Description=Use the time zone chosen in the HyperVenom menu
+ConditionPathExists=/run/hypervenom-timezone
+After=dbus.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'timedatectl set-timezone "$(cat /run/hypervenom-timezone)"'

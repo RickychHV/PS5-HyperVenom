@@ -1,0 +1,6 @@
+[Unit]
+Description=Show a warning of the HyperVenom manager
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'exec notify-send --urgency=critical --icon=/run/hypervenom-icon.png HyperVenom "$(cat /run/hypervenom-warning)"'

@@ -1,0 +1,65 @@
+#!/bin/sh
+# Looks after USB adapters that stay connected without a drive in use: the ones
+# whose drive was ejected (see eject) and the ones that are empty. When another drive
+# is put in, or the same one comes back, the adapter is started again, so that the
+# drive shows up by itself. Adapters do not tell the kernel about this.
+# The questions do not wake up a stopped drive, and drives in use are never asked.
+#   usbwatch --ensure   start it in the background, if it is not running
+#   usbwatch --once     look once
+HV=/hypervenom
+state=${HV_STATE:-/run/hypervenom} sys=${HV_SYS:-/sys} tick=${HV_TICK:-2}
+if [ "$1" = --ensure ]; then
+    read -r pid 2>/dev/null < "$state/usbwatch.pid"
+    [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && exit 0
+    "$HV/usbwatch" </dev/null >/dev/null 2>&1 &
+    exit 0
+fi
+dir=$state/ejected; mkdir -p "$dir"
+[ "$1" = --once ] || echo $$ > "$state/usbwatch.pid"
+
+# One file per adapter in "ejected": its folder in /sys, its number on
+# the USB bus (another one if it was plugged in again), then its sg devices. For
+# each of those, .ADAPTER.SG holds what was inside, and .gone that it was pulled out.
+forget() { rm -f "$dir/$1" "$dir/.$1".*; }
+
+look() { # ADAPTER SG: succeeds if there is something new inside
+    was=$dir/.$1.$2
+    now=$("$HV/hvui" --drive-state "/dev/$2" 2>/dev/null) || now=absent
+    [ -s "$was" ] || { echo "$now" > "$was"; return 1; }
+    read -r before < "$was"
+    # A drive that had a serial number and has none is not there any more.
+    case "$before/$now" in *"/absent"|serial*/ready) : > "$was.gone"; return 1 ;; esac
+    [ "$now" != "$before" ] || [ -e "$was.gone" ]
+}
+
+while :; do
+    # Adapters with nothing inside. The slots of card readers are "removable", and
+    # the kernel looks at them by itself.
+    for b in "$sys"/block/sd*; do
+        [ -e "$b" ] && [ "$(cat "$b/size" 2>/dev/null)" = 0 ] && [ "$(cat "$b/removable" 2>/dev/null)" = 0 ] || continue
+        usb=$(readlink -f "$b"); sg=$(readlink "$b/device/generic") sg=${sg##*/}
+        while [ -n "$usb" ] && [ ! -e "$usb/idVendor" ]; do usb=${usb%/*}; done
+        [ -n "$usb" ] && [ -n "$sg" ] && [ ! -e "$dir/${usb##*/}" ] || continue
+        [ "$("$HV/hvui" --drive-state "/dev/$sg" 2>/dev/null)" = absent ] || continue # broken, not empty
+        echo absent > "$dir/.${usb##*/}.$sg"
+        echo "$usb $(cat "$usb/devnum") $sg" > "$dir/${usb##*/}"
+    done
+    for f in "$dir"/*; do
+        [ -f "$f" ] && read -r usb number generic < "$f" || continue
+        name=${f##*/}
+        # Unplugged with its adapter: the kernel will see whatever comes next.
+        [ "$(cat "$usb/devnum" 2>/dev/null)" = "$number" ] || { forget "$name"; continue; }
+        for sg in $generic; do
+            [ -e "$sys/class/scsi_generic/$sg" ] || { forget "$name"; break; }
+            look "$name" "$sg" || continue
+            [ -e "$f" ] && [ "$(cat "$usb/devnum" 2>/dev/null)" = "$number" ] || break # "Detect USB" got here first
+            "$HV/log" "usb: there is another drive in the adapter $name ($now)"
+            forget "$name"
+            # In the background: with a stuck kernel this would wait for ever.
+            ( echo 0 > "$usb/authorized"; sleep 1; echo 1 > "$usb/authorized" ) 2>/dev/null &
+            break
+        done
+    done
+    [ "$1" != --once ] || exit 0
+    sleep "$tick"
+done
