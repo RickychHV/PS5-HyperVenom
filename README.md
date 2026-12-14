@@ -15,6 +15,10 @@
   <img alt="AI ready: AGENTS.md" src="https://img.shields.io/badge/AI_ready-AGENTS.md-8A2BE2">
 </p>
 
+> **Tested:** **original PS5, firmware 11.60** · **Ubuntu 24.04 / 26.04** · **Bazzite** · **Debian 13**. **Not for PS5 Pro yet**; Slim is untested.
+>
+> Source code only: **no Sony firmware and no proprietary binaries**. You build the image locally, on your own console. Do not share the built image.
+
 ## 🧬 The method
 
 **Keep one kernel alive in RAM, and the PS5 becomes a multi-system console with swappable drives, for as long as it stays on.**
@@ -112,6 +116,15 @@ hypervenom                                           # 4. start it (save your wo
 ```
 
 You build the image yourself: it contains firmware from your own system that cannot be shared. You also need a Linux loader, which you get from its authors (see [Credits](#-credits)). To start HyperVenom straight from a USB drive, follow **[Build a HyperVenom USB drive](docs/BUILD-USB.md)**. Everything else is in **[the full guide](docs/GUIDE.md)**.
+
+## 🛠️ Common problems
+
+- **Drive disconnected:** the console should stay on, but unsaved work is lost. Use **Eject** whenever you can.
+- **Drive not showing:** press **Detect USB**.
+- **After power off or full restart:** run the exploit and the loader again.
+- **Black screen when a system starts:** go back to the menu, choose **Safe 1080p** and start it again (not yet tested on a real PS5).
+- **Internal Wi-Fi fails:** go back to the menu and open the system again.
+- **Loud fan in the PS5 system after Linux:** shut down, unplug the power, hold the power button for 10 seconds, plug it back in.
 
 ## ✅ Tested on a real PS5
 
