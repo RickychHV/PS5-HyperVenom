@@ -184,7 +184,6 @@ run_guest() {
     { grep -qw 'hypervenom.pad-audio=1' /proc/cmdline && "$HV/bluetooth" audio; } || "$HV/bluetooth" stop
     udevadm control --exit 2>/dev/null
     for p in $(pidof dhcpcd); do kill "$p"; done
-    : > /claude-network-down
 
     mkdir -p "$cg"
     for c in $(cat /sys/fs/cgroup/cgroup.controllers); do

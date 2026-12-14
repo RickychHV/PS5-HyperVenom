@@ -41,7 +41,6 @@ flowchart TD
 | Running a full desktop | `systemd` must be PID 1, so a plain `chroot` is not enough. Each guest gets its own PID and mount namespaces. |
 | Cleaning up | The guest runs in its own cgroup. The manager kills that cgroup, then lazily unmounts what is left. |
 | PC and PS5 on one SSD | Everything specific to the PS5 lives in RAM. The manager lends its modules, firmware and device settings to the guest with bind mounts, so a normal PC disk needs no PS5 files. |
-| Getting help | Typing `claude` in the terminal of the menu copies Claude Code, if the drive has it, into RAM and runs it there. |
 | Detecting the machine | DMI product name (`PlayStation 5`), not `uname -r`: current PS5 kernels report a plain version such as `7.3.3`. |
 
 ### What unplugging really means
@@ -239,7 +238,6 @@ The kernel and the image may take 160 MiB together. Loaders to look at: the [PS5
 | Notices for Windows and non-bootable drives | Tested in simulation |
 | Light codes | The effects **work on a PS5**; the codes are only tested in simulation |
 | Clock and time zone map | Tested in simulation |
-| Claude Code runs from RAM | Copy stage tested; not yet on a PS5 |
 | Guest desktop (GNOME on Wayland) with GPU acceleration | **Works on a PS5**; sound and gamepad not checked by ear and hand yet |
 | Survives unplugging the drive under a desktop | Not tested |
 | Live and installer images, btrfs, xfs | Recognized, cannot run yet |

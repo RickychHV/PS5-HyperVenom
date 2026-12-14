@@ -71,10 +71,10 @@ install -m 0755 "$root/init" "$work/add/init.stock"
 mkdir -m 0755 "$work/add/hypervenom"
 cp -R "$src"/lib/. "$work/add/hypervenom/"
 chmod -R u=rwX,go=rX "$work/add/hypervenom"
-chmod 0755 "$work"/add/hypervenom/{bluetooth,cartridge,cartridge-enter,claude,claude-stage,clock,detect,diag,eject,guest-command,kernel-of,ownkernel} \
+chmod 0755 "$work"/add/hypervenom/{bluetooth,cartridge,cartridge-enter,clock,detect,diag,eject,guest-command,kernel-of,ownkernel} \
     "$work"/add/hypervenom/{hardware,keep,light,log,manager,reload,scan,screen,setup,subcart,teardown,task,textmenu,thermal,twins,uas-off,usbwatch,wifi-test}
 mkdir -p "$work/add/usr/bin"
-for c in diag claude; do ln -s "/hypervenom/$c" "$work/add/usr/bin/$c"; done # easy to type in the terminal
+ln -s /hypervenom/diag "$work/add/usr/bin/diag" # easy to type in the terminal
 
 # The graphical menu. Static: an initramfs has few libraries.
 (cd "$top/ui" && gcc -std=gnu11 -O2 -Wall -Wextra -static -s -o "$work/add/hypervenom/hvui" hvui.c)

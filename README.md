@@ -200,7 +200,6 @@ The HyperVenom logo and name are by Riky.ch. Everything else in this repository 
 ## ⚖️ Legal
 
 - This project is not affiliated with, endorsed by or sponsored by Sony Interactive Entertainment. "PlayStation" and "PS5" are trademarks of their respective owner.
-- Built images never contain your Claude sign-in: it is copied from your disk at run time, and stays in RAM until power off.
 - This repository contains **no** Sony binaries, firmware, keys or exploit code. Do not attach any to issues or pull requests.
 - The scripts are MIT licensed. The Linux kernel and the tools packed into an initramfs keep their own licenses, so anyone redistributing a built image must comply with them, including the GPL.
 - Modifying a console may void its warranty or breach its terms of service. You do so at your own risk.

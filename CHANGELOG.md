@@ -1,5 +1,9 @@
 # Changes
 
+## Not released yet
+
+- The terminal of the menu no longer starts an AI assistant from the drive. HyperVenom does not read or copy any account or sign-in of an assistant.
+
 ## 3.9.2-beta.1 (first public version)
 
 - The internal Wi-Fi driver is loaded again at each change of system, because its firmware can hang. Reviving it by hand worked on a real PS5; the automatic way is tested in a virtual PC only.
