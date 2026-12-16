@@ -202,6 +202,18 @@ scripts/build-usb-direct.py build/hypervenom.img /boot/vmlinuz-7.3.3 /boot/efi b
 
 The kernel and the image may take 160 MiB together. Loaders to look at: the [PS5 Bazzite Deck](https://github.com/VivaLaVent/ps5-bazzite-deck) one, or a "bounded" 11.60 build of [gzimbric](https://github.com/gzimbric/ps5-linux-loader/releases/tag/firmware-11.60-dma-e820-bounded-run21). Get the loader from its authors: it is not part of HyperVenom. A loader that exports the Bluetooth pairings of the console leaves their keys on the drive, in `ps5-bt-sync.json`: never share that file. **It has started on a real PS5** (11.60) with the PS5 Bazzite Deck loader.
 
+#### Without any USB drive: from the console's own storage
+
+The PS5 Bazzite Deck loader 3.4.5 also looks for its files in `/data/PS5/Linux/`, on the internal storage of the console, when no USB drive has them. Copy the same four files from `build/usb` there (`bzImage`, `initrd.img`, `cmdline.txt`, `vram.txt`) with an FTP client, through an FTP server running on the jailbroken console, and HyperVenom starts with nothing plugged in. Other loaders may only read USB drives: check with their authors.
+
+It goes well with a Linux on the internal M.2. Prepare the M.2 with `m2_init` from [ps5-linux-tools](https://github.com/ps5-linux/ps5-linux-tools) (it erases the M.2, and the PS5 can no longer use it for games), then copy your system to it as ext4 with its own label. In `cmdline.txt`, change `hypervenom.log=USB` to `hypervenom.log=UUID=<the M.2 partition>`, so the logs go to the M.2, and if the line has a `root=`, point it at the M.2 too.
+
+- If a USB drive with the four files is connected, the loader prefers it. Keep one as a rescue.
+- After you update the kernel or HyperVenom, copy the files to `/data/PS5/Linux/` again.
+- If nothing starts, the loader leaves its reason in `/data/linuxdebug/loader.log`.
+
+**It has started on a real PS5** (11.60, PS5 Bazzite Deck loader 3.4.5): the menu, Ubuntu 24.04 on the M.2 and the internal Wi-Fi, with no USB drive connected. The kernel took 28 s, counting the wait at the menu, and Ubuntu 6 s more; from a USB SSD it was 53 s and 7 s.
+
 **First test target:** original PS5, firmware 11.60, Linux 7.3.3 started through `kexec`. Reports from other setups are welcome once there is something to test.
 
 ## Status
@@ -222,6 +234,7 @@ The kernel and the image may take 160 MiB together. Loaders to look at: the [PS5
 | "Detect USB" button and `diag` | Finds an ejected drive again **on a PS5**; the rest is tested with a simulated `/sys` |
 | HyperVenom-only USB drive | **Works on a PS5** (a hard drive in a USB adapter); failed with a card reader |
 | Started by the loader, without the bridge | **Works on a PS5** (11.60, PS5 Bazzite Deck loader 3.4.5) |
+| Started with no USB drive, from `/data/PS5/Linux/`, with Linux on the internal M.2 | **Works on a PS5** (11.60, PS5 Bazzite Deck loader 3.4.5) |
 | Another drive in the same adapter | Eject, watch and restart **work on a PS5** with an ASM115x adapter; a real swap is not tested yet |
 | The drive of HyperVenom is ejected by itself | Tested in simulation |
 | Starting a system with its own PS5 kernel | Tested in simulation |

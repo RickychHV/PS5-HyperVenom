@@ -61,6 +61,18 @@ Expúlsala desde el escritorio.
 
 Si la pantalla sigue negra después de un minuto, mantén el botón de encendido hasta que se apague. La consola no cambió en nada.
 
+## Sin memoria USB: desde la propia PS5
+
+El cargador de PS5 Bazzite Deck 3.4.5 también busca sus archivos en `/data/PS5/Linux/`, dentro del almacenamiento de la consola, cuando ninguna memoria USB los tiene. Copia ahí los mismos cuatro archivos de `build/usb` (`bzImage`, `initrd.img`, `cmdline.txt`, `vram.txt`) con un cliente FTP, usando un servidor FTP en la consola liberada, y HyperVenom arranca sin nada conectado. Otros cargadores quizá solo lean memorias USB.
+
+Combina bien con un Linux en el M.2 interno: prepáralo con `m2_init` de [ps5-linux-tools](https://github.com/ps5-linux/ps5-linux-tools) (borra el M.2 y la PS5 ya no lo usa para juegos) y copia tu sistema ahí en ext4. En `cmdline.txt` cambia `hypervenom.log=USB` por `hypervenom.log=UUID=<la partición del M.2>`, y si la línea tiene `root=`, que apunte también al M.2.
+
+- Si conectas una memoria USB con los cuatro archivos, el cargador la prefiere: guárdala como rescate.
+- Al actualizar el kernel o HyperVenom, vuelve a copiar los archivos a `/data/PS5/Linux/`.
+- Si no arranca, el cargador deja el motivo en `/data/linuxdebug/loader.log`.
+
+Se probó en una PS5 real (11.60): menú, Ubuntu 24.04 en el M.2 y Wi-Fi interno, sin ninguna memoria USB.
+
 ## ¿Qué Linux puedo usar?
 
 | Sistema | En una PS5 real |

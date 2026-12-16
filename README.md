@@ -134,6 +134,7 @@ Original PS5, firmware 11.60, Linux 7.3.3.
 |---|---|
 | 🧠 **Menu and kernel in RAM** | Started by the loader, with no system on a drive needed. Several returns to the menu in a row |
 | 🔁 **Several systems, one loader run** | Ubuntu 24.04, Ubuntu 26.04, Bazzite and Debian 13 |
+| 💾 **No USB drive at all** | Started from the internal storage of the console (`/data/PS5/Linux/`) with Ubuntu 24.04 on the internal M.2: [how](docs/GUIDE.md#without-any-usb-drive-from-the-consoles-own-storage) |
 | 🔌 **Swapping drives** | Eject one, plug in another, start it. Pulling out the drive at the menu does not crash the console |
 | 💻 **Same drive on PC and PS5** | An Ubuntu 26.04 installed for PC started on a laptop, and then on the PS5 |
 | 📶 **Internal Wi-Fi** | Turned on by HyperVenom, connected and browsing from Ubuntu 24.04. Optional |
