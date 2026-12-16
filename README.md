@@ -142,6 +142,7 @@ Original PS5, firmware 11.60, Linux 7.3.3.
 | 🎧 **Headphone jack of the wireless DualSense** | Sound heard, tested from Ubuntu 24.04 with [vds](https://github.com/hurryman2212/vds). Optional |
 | 🖥️ **Desktop** | GPU acceleration, HDMI, Ethernet, USB keyboard and mouse |
 | 🕹️ **Games** | Steam and the Game Mode of Bazzite |
+| 🧪 **38 GPU units instead of 36** (experimental) | One of the two GPU parts switched off at the factory, turned on with an option of the ps5-linux kernel: 10 minutes of a heavy game without errors. 40 froze. Every console must test its own: [how](docs/GPU-UNLOCK.md) ([en español](docs/GPU-DESBLOQUEO.md)) |
 
 **Not tested yet, or with problems:** PS5 Pro and Slim, other firmwares, pulling out the drive under a running desktop, plugging in another drive after that (failed once), the automatic reload of the Wi-Fi driver (virtual PC only), and the wireless gamepad and its headphones started by the menu itself.
 
@@ -181,6 +182,7 @@ HyperVenom builds on the PS5 Linux community's work. Without these people there 
 - [gzimbric](https://github.com/gzimbric): the port of the [loader](https://github.com/gzimbric/ps5-linux-loader) to firmware 11.60, which starts the console HyperVenom is made on, its builds for other file sizes, and the [Ubuntu 24.04 image](https://github.com/gzimbric/ps5-linux-image).
 - [Sonic (soniciso1)](https://github.com/soniciso1): the high-firmware loader work that the 11.60 port builds on.
 - [VivaLaVent](https://github.com/VivaLaVent/ps5-bazzite-deck): PS5 Bazzite Deck, its Bluetooth fixes and its loader patches.
+- [ps5-linux-patches](https://github.com/ps5-linux/ps5-linux-patches): the `amdgpu.ps5_cu_unlock` option of the kernel, used by the [GPU unit test](docs/GPU-UNLOCK.md).
 - rmuxnet: the Linux 7.3 patches for the PS5 (the GitHub profile was no longer online on 2026-12-14).
 
 The gamepad without a cable stands on:

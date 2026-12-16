@@ -258,6 +258,7 @@ It goes well with a Linux on the internal M.2. Prepare the M.2 with `m2_init` fr
 | Same drive boots on PC and PS5 | **Works**: an Ubuntu 26.04 drive, on a laptop and on a PS5 |
 | DualSense over Bluetooth, without pairing it again | **Works on a PS5** from Ubuntu 24.04, with the same `lib/bluetooth`; started by the menu itself, not confirmed |
 | Headphone jack of the wireless DualSense | **Works on a PS5** from Ubuntu 24.04 with `vds`; from the image, not tested |
+| 38 or 40 GPU units with `amdgpu.ps5_cu_unlock` ([guide](GPU-UNLOCK.md)) | **Experimental**, one PS5: 38 (one pair) held 10 minutes of a heavy game, 40 froze. Depends on each console |
 
 ## Repository layout
 

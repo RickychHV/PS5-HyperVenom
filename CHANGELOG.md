@@ -2,6 +2,7 @@
 
 ## Not released yet
 
+- `docs/GPU-UNLOCK.md` (`docs/GPU-DESBLOQUEO.md`, in Spanish): how to test 38 or 40 GPU units instead of 36 with the `amdgpu.ps5_cu_unlock` option of the ps5-linux kernel, one pair at a time, always keeping a way back. Experimental: it depends on each console.
 - The terminal of the menu no longer starts an AI assistant from the drive. HyperVenom does not read or copy any account or sign-in of an assistant.
 
 ## 3.9.2-beta.1 (first public version)
